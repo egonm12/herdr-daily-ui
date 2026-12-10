@@ -464,22 +464,32 @@ export default class DailySide extends View {
       const rows = (p.id === active.id ? 0 : 1) + 1 + (list.indexOf(p) > 0) + (list.indexOf(p) < list.length - 1) + 2;
       openOverlay({ mod: "daily-side", kind: "popup", width: 216, height: rows * 31 + 10 + 9, props: { menu: "profile", profile: p.id } });
     };
+    // Tiles stay still on a switch; only the well under the active profile moves to it.
+    const at = Math.max(0, list.findIndex(p => p.id === active.id));
     const tile = (p, i) => {
       const on = p.id === active.id, w = on ? null : by.get(p.id), words = w ? waitWords([{ profile: p, ...w }]) : "";
       const label = on ? `${p.name} · Right-click for options` : `${words || p.name}${i < 9 ? ` · ⌃⌘${i + 1}` : ""}`;
       return h_flex().id(`profile-tile-${p.id}`).size(30).flex_none().items_center().justify_center().rounded(8).relative().cursor_pointer()
-        .when(on, e => e.bg(well)).hover(x => x.bg(t.hover))
-        .child(h_flex().size(20).flex_none().items_center().justify_center().rounded(6).bg(p.color)
-          .text_color(markInk(p.color)).text_size(10).font_semibold().opacity(on || w ? 1 : 0.5).child(p.mark))
+        .when(!on, e => e.hover(x => x.bg(t.hover)))
+        .child(h_flex().id(`profile-mark-${p.id}`).flex_none().items_center().justify_center().rounded(6).bg(p.color)
+          .text_color(markInk(p.color)).text_size(10).font_semibold().child(p.mark)
+          .transition("width", { duration: 200, easing: "ease-out" }).transition("height", { duration: 200, easing: "ease-out" })
+          .w(on ? 22 : 18).h(on ? 22 : 18))
         .when(Boolean(w), x => x.child(waitBadge(t, w, `profile-badge-${p.id}`)))
         .tooltip(label).accessibility_label(label)
         .on_mouse_down("left", (_e, c) => c.stop_propagation())
         .on_mouse_down("right", (_e, c) => { c.stop_propagation(); menu(p); })
         .on_click(() => on ? menu(p) : setProfile(p.id));
     };
+    const slide = { duration: 240, easing: "ease-out" };
+    const indicator = div().id("profile-well").absolute().size(30).rounded(8).bg(well).border(1).border_color(t.input)
+      .when(narrow, e => e.left(0).transition("top", slide).top(at * 32))
+      .when(!narrow, e => e.top(0).transition("left", slide).left(at * 32));
+    const track = (narrow ? v_flex() : h_flex()).id("profile-track").relative().flex_none().gap(2).items_center()
+      .child(indicator).children(list.map(tile));
     const carousel = (narrow ? v_flex() : h_flex()).id("profile-carousel").gap(2).items_center().justify_center()
       .when(!narrow, e => e.flex_1().min_w(0).overflow_x_scroll())
-      .children(list.map(tile));
+      .child(track);
     const button = (id, glyph, label, action) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded(8).text_color(t.muted).hover(e => e.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).accessibility_label(label).on_mouse_down("left", (_e,c) => c.stop_propagation()).on_click(action).child(icon(glyph, 15));
     return h_flex().w_full().flex_none().items_center().gap(4)
       .when(narrow, e => e.flex_col().pb(8)).when(!narrow, e => e.h(44).px(8))
@@ -555,8 +565,7 @@ export default class DailySide extends View {
         .when(Boolean(main) && !narrow, el => el.child(h_flex().id("open-main-checkout").h(33).items_center().gap(8).px(8).rounded(6).text_color(t.muted).hover(e => e.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .tooltip(`${mainTab ? "Switch to" : "Open a tab in"} ${main}`)
           .on_click(() => mainTab ? run("tab.select", { id: mainTab.id }) : run("tab.new", { space: shown.id, folder: main }))
-          .child(icon("folder", 14)).child(div().flex_1().min_w(0).truncate().text_size(12).child(mainTab ? "Go to main checkout" : "Open main checkout")))))
-      .child(this.profileFooter(t, narrow, ag, well, cx));
+          .child(icon("folder", 14)).child(div().flex_1().min_w(0).truncate().text_size(12).child(mainTab ? "Go to main checkout" : "Open main checkout")))));
   }
   render(cx) {
     let t = theme();
@@ -582,7 +591,9 @@ export default class DailySide extends View {
       .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx))
       .on_window_mouse_move((e, cx) => { if (this.drag && e.pressed_button !== "left") { this.drag = null; cx.notify(); } })
       .child(this.profileBadge(t, narrow))
-      .child(this.profileFade(cx, activeProfile(), this.renderBody(t, shown, all, ag, narrow, well, wellHover, cx)));
+      .child(this.profileFade(cx, activeProfile(), this.renderBody(t, shown, all, ag, narrow, well, wellHover, cx)))
+      // Outside the fade: the profile switcher stays put while the body slides.
+      .child(div().flex_none().px(narrow ? 3 : 12).child(this.profileFooter(t, narrow, ag, well, cx)));
   }
   // Room for the window buttons. The footer's profile switcher is the one place that names the profile.
   profileBadge(t, narrow) {
