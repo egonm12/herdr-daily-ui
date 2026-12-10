@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Files",
+  "cloned_from": {
+    "name": "file-explorer",
+    "version": "0.1.21"
+  },
+  "focusable": true
+}

@@ -1,0 +1,1 @@
+{ "place": "none", "title": "Space switcher", "overlay": { "kind": "popup", "at": "top", "offset": 110, "width": 560, "height": 520, "frame": "none" } }

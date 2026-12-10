@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "overlay": { "kind": "dialog", "width": 444, "height": 240, "frame": "none" },
+  "cloned_from": {
+    "name": "confirm",
+    "version": "0.1.21"
+  }
+}

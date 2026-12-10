@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "Switch profile", "command": "daily-side.pick-profile" },
+    { "title": "Manage profiles", "command": "daily-side.profiles" }
+  ],
+  "cloned_from": {
+    "name": "sheet-side",
+    "version": "0.1.21"
+  }
+}
