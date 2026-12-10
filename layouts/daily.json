@@ -390,6 +390,25 @@
               }
             },
             {
+              "id": "skillshare-panel",
+              "type": "column",
+              "children": [
+                {
+                  "id": "skillshare",
+                  "type": "block",
+                  "content": {
+                    "mod": "skillshare"
+                  }
+                }
+              ],
+              "size": {
+                "px": 400
+              },
+              "min": 380,
+              "max": 720,
+              "hidden": true
+            },
+            {
               "id": "boards",
               "type": "block",
               "size": {
@@ -449,10 +468,24 @@
             "px": 8
           },
           "children": []
+        },
+        {
+          "id": "travel-strip",
+          "type": "block",
+          "size": {
+            "px": 28
+          },
+          "content": {
+            "mod": "travel-home"
+          },
+          "hidden": true
         }
       ],
       "padding": null
     }
+  ],
+  "link_handlers": [
+    "editor-links"
   ],
   "title": "Daily"
 }

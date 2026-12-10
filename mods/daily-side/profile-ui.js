@@ -2,9 +2,14 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, closeOverlay, readTextFile, appHome, spaces, agents, knownAgents, checking, openOverlay, pickFolder, setShared, settings, shared } from "herdr";
 import { profiles, activeProfile, setProfile, profileOf, profileAssignment, moveSpace, updateProfile, addProfile, reorderProfile, deleteProfile, hiddenNeeds } from "./profile.js";
+import { waitingByProfile, waitChip } from "./elsewhere.js";
+import { DEFAULT_THEME, clearSpaceTheme, overridingSpaces, profileTheme, setSpaceTheme, spaceTheme, themePicker } from "./theme.js";
 
 const COLORS = ["#486bca", "#398650", "#9258b5", "#217f82", "#a84a76", "#945828", "#6b7280"];
 const safeId = value => String(value).replace(/[^a-zA-Z0-9_-]/g, "-");
+// Windows draw no frame: the card sits 32 px in (44 at the bottom) so its shadow shows.
+const shadowRoom = card => div().id("shadow-room").size_full().pt(32).px(32).pb(44).child(card);
+const wash = (t, a) => /^#[0-9a-f]{6}$/i.test(t.accent ?? "") ? t.accent + a : t.selected;
 const label = (t, text) => div().text_size(12).text_color(t.muted).child(text);
 
 export class ProfileOverlay extends View {
@@ -15,7 +20,7 @@ export class ProfileOverlay extends View {
     this.error = "";
     this.deleteTo = "";
     this.confirmDelete = false;
-    this.section = "general";
+    this.section = this.p.section ?? "general";
     this.availableAgents = this.p.agentOptions ?? [];
     if (this.p.profileView === "space-boards") this.loadSpaceSources();
     const list = profiles();
@@ -132,10 +137,23 @@ export class ProfileOverlay extends View {
         h_flex().justify_end().gap(8).children([this.button("space-boards-cancel","Cancel",close,t), this.button("space-boards-save","Save",()=>{ if (this.saveSpaceSources()) close(); },t)])
       ]);
   }
+  renderSpaceTheme(t, close) {
+    const space = spaces().find(s => s.id === this.p.space);
+    const owner = space ? profileOf(space) : null, profile = profiles().find(p => p.id === owner);
+    const pt = profileTheme(owner), inherited = { light: pt.light ?? DEFAULT_THEME.light, dark: pt.dark ?? DEFAULT_THEME.dark };
+    return v_flex().id("space-theme-settings").size_full().min_w(0).gap(10).p(16).rounded(12).shadow_lg().bg(t.popover).border(1).border_color(t.border).text_color(t.foreground)
+      .track_focus(this.handle).on_key_down(e => { if (e.key === "escape" || e.key === "enter") close(); }).children([
+        div().text_size(15).font_semibold().child("Space theme"),
+        div().truncate().text_size(12).text_color(t.muted).child(space ? `${space.name} · otherwise follows ${profile?.name ?? "its profile"}` : "Space unavailable"),
+        v_flex().flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).overflow_y_scrollbar().children(space
+          ? [themePicker(t, "space-theme", spaceTheme(space.id), inherited, "Profile theme", (slot, name) => setSpaceTheme(space.id, slot, name))] : []),
+        h_flex().justify_end().child(this.button("space-theme-done", "Done", close, t)),
+      ]);
+  }
   button(id, text, action, t, danger = false) {
     return h_flex().id(id).h(30).px(8).items_center().justify_center().rounded(6).border(1)
       .border_color(danger ? t.blocked : t.input).text_color(danger ? t.blocked : t.foreground)
-      .cursor_pointer().on_click((e, cx) => { action(e, cx); cx.notify(); }).child(text);
+      .cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((e, cx) => { action(e, cx); cx.notify(); }).child(text);
   }
   render(t) {
     const mode = this.p.profileView ?? "picker";
@@ -160,15 +178,15 @@ export class ProfileOverlay extends View {
           }
         }).children([
           h_flex().id("daily-profile-picker-title").h(28).flex_none().px(10).items_center().text_size(11).text_color(t.muted).child("Switch profile"),
-          v_flex().id("daily-profile-picker-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children(list.map((p, i) => {
-            const needs = p.id === activeProfile() ? 0 : hiddenNeeds(agents(), p.id);
+          v_flex().id("daily-profile-picker-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children((this.waitBy = waitingByProfile(agents()), list).map((p, i) => {
+            const wait = p.id === activeProfile() ? null : this.waitBy.get(p.id);
             return h_flex().id(`profile-pick-${safeId(p.id)}`).w_full().h(36).flex_none().px(10).gap(10).items_center().rounded(8)
               .bg(i === this.pickerIndex ? t.hover : t.popover).hover(x => x.bg(t.hover)).cursor_pointer()
               .on_click(() => { setProfile(p.id); close(); })
               .children([mark(p), div().id(`profile-pick-name-${safeId(p.id)}`).flex_1().min_w(0).truncate().text_color(t.foreground).child(p.name),
                 ...(i < 9 ? [div().id(`profile-pick-shortcut-${safeId(p.id)}`).text_size(10).text_color(t.dim).child(`⌃⌘${i + 1}`)] : []),
-                h_flex().id(`profile-pick-trailing-${safeId(p.id)}`).w(42).flex_none().gap(4).items_center().justify_end().children([
-                  div().id(`profile-pick-needs-${safeId(p.id)}`).w(16).text_size(10).text_color(t.blocked).child(needs ? String(needs) : ""),
+                h_flex().id(`profile-pick-trailing-${safeId(p.id)}`).min_w(42).flex_none().gap(4).items_center().justify_end().children([
+                  h_flex().flex_none().justify_end().child(waitChip(t, wait, `profile-pick-needs-${safeId(p.id)}`)),
                   div().id(`profile-pick-active-${safeId(p.id)}`).w(12).text_color(t.accent).child(p.id === activeProfile() ? "✓" : "")
                 ])]);
           })),
@@ -178,7 +196,7 @@ export class ProfileOverlay extends View {
             .hover(x => x.bg(t.hover)).cursor_pointer()
             .on_click(() => {
               close();
-              openOverlay({ mod: "daily-side", kind: "dialog", width: 820, height: 620, props: { profileView: "settings", profile: activeProfile() } });
+              openOverlay({ mod: "daily-side", kind: "window", key: "daily-profiles", frame: "none", width: 884, height: 696, props: { profileView: "settings", profile: activeProfile() } });
             })
             .child(div().id("profile-picker-manage-label").flex_1().min_w(0).truncate().text_color(t.foreground).child("Manage profiles…"))
         ]);
@@ -205,6 +223,7 @@ export class ProfileOverlay extends View {
         )));
     }
     if (mode === "space-boards") return this.renderSpaceBoards(t, close);
+    if (mode === "space-theme") return shadowRoom(this.renderSpaceTheme(t, close));
     if (mode === "settings" && this.p.moveSpace) return this.renderMove(t, list, close);
     if (!selected) return div().id("daily-profile-empty").p(16).text_color(t.muted).child("No profiles");
     this.selected = selected.id;
@@ -218,15 +237,19 @@ export class ProfileOverlay extends View {
     ]);
     const destinations = list.filter(p => p.id !== selected.id);
     const profileList = v_flex().id("profile-settings-navigation").w(188).flex_none().min_h(0).gap(4).overflow_y_scrollbar().children([
-      ...list.map((p, i) => h_flex().id(`profile-select-${safeId(p.id)}`).w_full().h(40).flex_none().px(6).gap(8).items_center().rounded(8)
-        .bg(p.id === selected.id ? t.raised : t.popover).hover(x => x.bg(t.hover)).cursor_pointer()
-        .on_click((_e, cx) => { if (this.selected !== p.id) this.resetStates(p); this.selected = p.id; this.agentOpen = false; this.confirmDelete = false; this.deleteTo = ""; this.error = ""; cx.notify(); })
-        .children([mark(p), div().id(`profile-select-name-${safeId(p.id)}`).flex_1().min_w(0).truncate().text_color(t.foreground).child(p.name),
-          this.button(`profile-order-up-${safeId(p.id)}`, "↑", () => reorderProfile(p.id, -1), t).when(i === 0, el => el.opacity(0.35)),
-          this.button(`profile-order-down-${safeId(p.id)}`, "↓", () => reorderProfile(p.id, 1), t).when(i === list.length - 1, el => el.opacity(0.35))])
-        .on_key_down((e, cx) => { if (e.key === "Enter" || e.key === " ") { this.resetStates(p); this.selected = p.id; cx.notify(); } })),
+      ...list.map((p, i) => h_flex().id(`profile-select-${safeId(p.id)}`).w_full().h(40).flex_none().px(6).gap(8).items_center().rounded(8).relative()
+        .when(p.id === selected.id, x => x.bg(wash(t, "1f")).child(div().absolute().left(0).top(10).bottom(10).w(3).rounded_full().bg(t.accent)))
+        .when(p.id !== selected.id, x => x.hover(y => y.bg(t.hover))).cursor_pointer()
+        .on_click((_e, cx) => { if (this.selected !== p.id) this.resetStates(p); this.selected = p.id; if (p.id !== activeProfile()) setProfile(p.id); this.agentOpen = false; this.confirmDelete = false; this.deleteTo = ""; this.error = ""; cx.notify(); })
+        .children([mark(p), div().id(`profile-select-name-${safeId(p.id)}`).flex_1().min_w(0).truncate()
+            .text_color(p.id === selected.id ? t.foreground : t.muted).when(p.id === selected.id, x => x.font_semibold()).child(p.name),
+          // Reorder arrows only on the profile being edited, so the selection reads at a glance.
+          ...(p.id === selected.id ? [
+            this.button(`profile-order-up-${safeId(p.id)}`, "↑", () => reorderProfile(p.id, -1), t).w(26).h(26).when(i === 0, el => el.opacity(0.35)),
+            this.button(`profile-order-down-${safeId(p.id)}`, "↓", () => reorderProfile(p.id, 1), t).w(26).h(26).when(i === list.length - 1, el => el.opacity(0.35))] : [])])
+        .on_key_down((e, cx) => { if (e.key === "Enter" || e.key === " ") { this.resetStates(p); this.selected = p.id; if (p.id !== activeProfile()) setProfile(p.id); cx.notify(); } })),
       this.button("profile-add", "+ New profile", () => {
-        try { const p = addProfile(); this.resetStates(p); this.selected = p.id; this.error = ""; }
+        try { const p = addProfile(); this.resetStates(p); this.selected = p.id; setProfile(p.id); this.error = ""; }
         catch (e) { this.error = String(e.message ?? e); }
       }, t)
     ]);
@@ -323,11 +346,16 @@ export class ProfileOverlay extends View {
       ...(this.agentError ? [label(t,"Could not load installed agents.")] : [])
     ]);
     const sections = {
-      general: [profileFields, section("agent", "New tabs", "Choose an agent, or open a shell without starting one.", [fieldRow("agent", "New tab starts with", agentPicker)]),
-        section("appearance", "Sidebar tint", "Choose which color tints the sidebar.", [h_flex().gap(8).children([
-          this.button("profile-tint-space", `${selected.tint === "space" ? "✓ " : ""}Space color`, () => this.apply({ tint: "space" }), t),
-          this.button("profile-tint-profile", `${selected.tint === "profile" ? "✓ " : ""}Profile color`, () => this.apply({ tint: "profile" }), t)
-        ])])],
+      general: [profileFields, section("agent", "New tabs", "Choose an agent, or open a shell without starting one.", [fieldRow("agent", "New tab starts with", agentPicker)])],
+      theme: [section("theme", "Theme", "Used by every space in this profile. A space can override it from its right-click menu (Theme…).", [
+          ...overridingSpaces(selected.id).map(s => h_flex().id(`profile-theme-override-${safeId(s.id)}`).w_full().px(10).py(8).gap(8).items_center().rounded(8)
+            .bg(t.selected).border(1).border_color(t.accent).children([
+              div().flex_1().min_w(0).text_size(12).text_color(t.foreground)
+                .child(`“${s.name}” uses its own theme${s.active ? " (the space shown now)" : ""}, so this choice doesn't show there.`),
+              this.button(`profile-theme-clear-${safeId(s.id)}`, "Use profile theme", () => clearSpaceTheme(s.id), t).flex_none(),
+            ])),
+          themePicker(t, `profile-theme-${safeId(selected.id)}`, profileTheme(selected.id), DEFAULT_THEME, "Layout default", (slot, name) => this.apply({ theme: { ...profileTheme(selected.id), [slot]: name } }))
+      ])],
       spaces: [section("spaces", "Assigned spaces", "Manage Boards sources or move a space to another profile.", [spaceControls]),
         section("folders", "Folder defaults", "Folder rules assign matching spaces automatically. The most specific match wins; manual assignments take priority.", [
           fieldRow("new-folder", "Start folder", folderControls), fieldRow("rules", "Folder rules", rules)
@@ -335,20 +363,26 @@ export class ProfileOverlay extends View {
       manage: [deleteSection]
     };
     const details = v_flex().id("profile-settings-content").flex_1().min_w(0).min_h(0).gap(8).children([
-      h_flex().h(32).flex_none().items_center().gap(4).children([["general","General"],["spaces","Spaces"],["manage","Manage"]].map(([key,title]) =>
-        this.button(`profile-section-tab-${key}`,title,()=>{ this.section=key; this.agentOpen=false; this.error=""; this.confirmDelete=false; }, t).when(this.section===key,e=>e.bg(t.raised))
+      h_flex().h(32).flex_none().items_center().gap(4).children([["general","General"],["theme","Theme"],["spaces","Spaces"],["manage","Manage"]].map(([key,title]) =>
+        this.button(`profile-section-tab-${key}`,title,()=>{ this.section=key; this.agentOpen=false; this.error=""; this.confirmDelete=false; }, t)
+          .when(this.section===key,e=>e.bg(wash(t, "1f")).border_color(t.accent).text_color(t.accent).font_semibold())
       )),
       ...(this.error ? [div().id("profile-settings-error").text_size(12).text_color(t.blocked).child(this.error)] : []),
       v_flex().id(`profile-settings-page-${this.section}`).flex_1().min_h(0).w_full().overflow_y_scrollbar().children(sections[this.section])
     ]);
-    return v_flex().id("daily-profile-settings").size_full().max_w(900).min_h(0).p(14).gap(10).bg(t.popover).rounded(12).border(1).border_color(t.border).text_color(t.foreground)
+    return shadowRoom(v_flex().id("daily-profile-settings").size_full().max_w(900).min_h(0).p(14).gap(10).bg(t.popover).rounded(12).shadow_lg().border(1).border_color(t.border).text_color(t.foreground)
       .track_focus(this.handle).on_key_down(e => { if (e.key === "escape") close(); })
       .children([
         h_flex().id("profile-settings-header").w_full().h(34).flex_none().gap(8).items_center().children([
-          div().id("profile-settings-title").flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`Profiles · ${selected.name}`),
+          h_flex().id("profile-settings-title").flex_1().min_w(0).gap(8).items_center().children([
+            div().flex_none().text_size(15).font_semibold().child("Profiles"),
+            div().flex_none().text_size(15).text_color(t.dim).child("›"),
+            mark(selected, 20),
+            div().min_w(0).truncate().text_size(15).font_semibold().child(selected.name),
+          ]),
           this.button("profile-settings-close", "Close", close, t)
         ]),
-        h_flex().id("profile-settings-body").flex_1().min_h(0).items_stretch().gap(12).children([profileList, details])
-      ]);
+        h_flex().id("profile-settings-body").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).flex_1().min_h(0).items_stretch().gap(12).children([profileList, details])
+      ]));
   }
 }

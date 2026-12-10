@@ -16,11 +16,13 @@ A personal layout for the [Herdr app](https://herdr.dev): a sidebar of spaces gr
 | `mods/daily-file-explorer`, `mods/daily-changes` | Files and Changes panels |
 | `mods/daily-pane` | pane headers (a clone of the shipped `sheet-pane`) |
 | `mods/daily-confirm`, `mods/daily-worktree` | dialogs |
-| `keys.json` | the `layout:daily` and `mod:daily-*` key sections |
+| `keys.json` | key bindings; the `layout:daily` and `mod:daily-*` sections belong to this layout |
 | `DESIGN.md` | the design system: colours, type scale, status chips |
 | `tests/` | `node --test tests/daily-profiles.test.mjs` |
 
 ## Install
+
+This repository has the same shape as a Herdr home folder (`~/.config/herdr-app`): its `.gitignore` tracks only the daily files, so you can clone it into an existing Herdr home. Or copy the files by hand:
 
 1. Copy `layouts/daily.json` to `~/.config/herdr-app/layouts/`, `themes/*.json` to `~/.config/herdr-app/themes/` and each folder in `mods/` to `~/.config/herdr-app/mods/`.
 2. Merge the sections of `keys.json` into `~/.config/herdr-app/keys.json`.
@@ -29,8 +31,8 @@ A personal layout for the [Herdr app](https://herdr.dev): a sidebar of spaces gr
 
 ## Requirements and notes
 
-- Boards uses the `gh` CLI for pull requests. Jira issues use the `jira` CLI, run through [`fnox`](https://github.com/jdx/fnox) for the API token, and only for the site in the Jira CLI's own config. Set a space's sources under Spaces > Boards.
-- Files opens files in a `file-editor` mod pane, which is not part of this repository.
+- Boards uses the `gh` CLI for pull requests. Jira issues use the `jira` CLI, run through [`fnox`](https://github.com/jdx/fnox) for the API token, and only for the site in the Jira CLI's own config. Set a space's sources under Spaces > Boards. For spaces without a Jira site, put a default in the untracked `mods/daily-boards/local.json`: `{ "jiraSite": "https://company.atlassian.net" }`.
+- The layout has two optional blocks, hidden until their mods are installed: `skillshare-panel` (`skillshare`) and `travel-strip` (`travel-home`). Files opens files in a `file-editor` mod pane, which is not part of this repository.
 - Profiles: the copies of `profile.js` and `status.js` in the mods must stay identical.
 
 ## License

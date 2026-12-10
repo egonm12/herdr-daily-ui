@@ -71,6 +71,10 @@ export default class Pane extends View {
       .gap(8)
       .items_center()
       .when(!background, el => el.bg(t.background))
+      .relative()
+      // The focused pane of a split tab carries an accent line under its header.
+      .when(p.focused && panes().filter(x => x.tab === p.tab).length > 1,
+        el => el.child(div().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent)))
       .text_size(13)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))

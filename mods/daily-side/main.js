@@ -1,19 +1,25 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, exec, focused, home, knownAgents, layout, layoutOptions, keys, nextCommand, notify, openOverlay, panes, props, run, setAgentOrder, setShared, settings, shared, spaces, theme, window } from "herdr";
+import { agents, checking, exec, focused, home, knownAgents, layout, layoutOptions, keys, nextCommand, notify, openOverlay, panes, props, run, setAgentOrder, setBadge, setShared, settings, shared, spaces, theme, window } from "herdr";
 import { activeProfile, agentInProfile, assignNewSpace, cycleProfile, followShownSpace, hiddenNeeds, inProfile, profileName, profileOf, profileSettings, profiles, setProfile } from "./profile.js";
 import { ProfileOverlay } from "./profile-ui.js";
+import { ThemeSync } from "./theme.js";
 import { NewSpaceDialog } from "./new-space.js";
 import { SidebarMenu, confirmTabClose, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { color, hex, initials, markInk } from "./space-mark.js";
 import { rowLook, statusChip } from "./status.js";
+import { elsewhere, waitBadge, waitingByProfile, waitWords } from "./elsewhere.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, rememberWidth, toggleSidebar, toggleSidebarHidden, TITLEBAR_GAP } from "./sidebar.js";
 
 // A tab's own name, else its title without the program prefix ("Pi-Bolt - ") or a leading index ("1 · ").
 const clean = (s) => [...new Set((s || "").replace(/^\s*\d+\s*[·.:]\s*/, "").split("›").map((x) => x.trim().replace(/^(Pi-Bolt|Pi Bolt|Bolt|Pi|Claude Code|Claude|Codex|Gemini|OpenCode)\s+[-–·:]\s+/i, "")).filter(Boolean))].join(" › ");
 const needs = a => a.status === "blocked" || a.status === "done";
 const mix = (a, b, w) => { const x = hex(a), y = hex(b); if (!x || !y) return a; return "#" + x.map((v, i) => Math.round(v * (1 - w) + y[i] * w).toString(16).padStart(2, "0")).join(""); };
+// The theme's accent at a given alpha ("1f" = 12%), for selected rows; falls back to the theme's selection.
+const accentWash = (t, a) => /^#[0-9a-f]{6}$/i.test(t.accent ?? "") ? t.accent + a : t.selected;
+// A 3 px accent bar on a selected row's leading edge.
+const accentBar = (t) => div().absolute().left(0).top(8).bottom(8).w(3).rounded_full().bg(t.accent);
 const isDark = (t) => { const c = hex(t.chrome); return c ? (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000 < 128 : true; };
 const mins = since => since ? `${Math.max(1, Math.floor((Date.now() - since) / 60000))}m` : "";
 const age = list => {
@@ -37,7 +43,8 @@ export default class DailySide extends View {
     this.seenSpaceAt = 0;
     if (this.part === "profile-controller") {
       if (this.live) {
-        cx.timer.every(400, c => { if (!window()?.visible) return; this.syncProfile(); this.trackMru(); this.trackSpaceMru(); this.trackAttention(c); });
+        this.themeSync = new ThemeSync();
+        cx.timer.every(400, c => { if (!window()?.visible) return; this.syncProfile(); this.themeSync.sync(); this.trackMru(); this.trackSpaceMru(); this.trackAttention(c); });
         cx.spawn(async c => { for (;;) this.handleCommand(await nextCommand(), c); });
       }
       return;
@@ -68,6 +75,7 @@ export default class DailySide extends View {
     else if (c === "pick-profile") this.openProfilePicker();
     else if (c === "needed") this.goNeeded();
     else if (c === "toggle-sidebar") toggleSidebarHidden();
+    else if (c === "fold-sidebar") toggleSidebar();
     else if (c === "toggle-files" || c === "toggle-changes") this.togglePanel(c.slice(7));
     else if (c === "toggle-spaces") {
       const node = findNode(layout(), SIDEBAR.id);
@@ -86,7 +94,7 @@ export default class DailySide extends View {
     // already set the strip together with the sidebar.
     const gap = findNode(root, TITLEBAR_GAP.id), sidebar = findNode(root, SIDEBAR.id);
     if (gap && sidebar) {
-      const needGap = !!sidebar.hidden && window()?.platform === "macos";
+      const needGap = (!!sidebar.hidden || !expanded(sidebar.size?.px ?? DEFAULT_SIDEBAR_WIDTH)) && window()?.platform === "macos";
       if (needGap === !!gap.hidden) run(needGap ? "layout.show" : "layout.hide", { id: gap.id });
     }
     if (!body || !empty) return;
@@ -103,7 +111,7 @@ export default class DailySide extends View {
       props: { profileView: "picker", profile: activeProfile() } });
   }
   close(cx) { return this.profileOverlay?.close?.(cx); }
-  openProfiles() { openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 820, height: 620, props: { profileView: "settings", profile: activeProfile() } }); }
+  openProfiles() { openOverlay({ mod: "daily-side", kind: "window", key: "daily-profiles", frame: "none", width: 884, height: 696, props: { profileView: "settings", profile: activeProfile() } }); }
   newSpace(cx) {
     const profile = activeProfile(), config = profileSettings(profile), shown = spaces().find(s => s.active && inProfile(s));
     const machine = shown?.machine ?? "";
@@ -234,13 +242,34 @@ export default class DailySide extends View {
   needs(a) { return needs(a) && !(a.status === "blocked" && (shared("profile.seen-blocks") ?? {})[a.address] === a.since); }
   goNeeded() {
     const list = agents().filter(a => !a.focused && agentInProfile(a) && this.needs(a)).sort((a,b) => (a.status === "done") - (b.status === "done") || (a.since ?? Infinity) - (b.since ?? Infinity));
-    if (list[0]) run("pane.focus", { terminal: list[0].address });
-    else notify({ title: `Nothing needs you in ${profileName()}` });
+    if (list[0]) return run("pane.focus", { terminal: list[0].address });
+    // Nothing here: fall through to another profile, blocked before done, oldest first.
+    const w = elsewhere(agents()), next = w.find(x => x.blocked.length)?.blocked[0] ?? w[0]?.done[0];
+    if (!next) return notify({ title: "Nothing needs you" });
+    setProfile(profileOf(spaces().find(s => s.id === next.space)), true);
+    run("pane.focus", { terminal: next.address });
   }
   tabInfo(tab, ps, ag) {
     const mine = ps.filter(p => p.tab === tab.id), lead = mine.find(p => p.program?.agent) ?? mine.find(p => p.focused) ?? mine[0];
     const program = ag.find(a => a.tab === tab.id)?.program ?? lead?.program;
     return { program, title: tab.named ? clean(tab.name) || tab.name : clean(lead?.name) || clean(lead?.title) || program?.name || clean(tab.name) || tab.name };
+  }
+  // Folded rail: one icon tile per tab, status as a corner dot, the title in the tooltip.
+  railTab(t, tab, info, agentsHere) {
+    const on = tab.active;
+    const blocked = agentsHere.some(a => a.status === "blocked" && this.needs(a));
+    const stat = blocked ? "blocked" : agentsHere.some(a => a.status === "done") ? "done" : agentsHere.some(a => a.status === "working") ? "working" : null;
+    const dot = { blocked: t.blocked, done: t.done, working: t.working }[stat];
+    const label = `${info.title}${blocked ? " · Needs you" : stat === "done" ? " · Done" : stat === "working" ? " · Working" : ""}`;
+    return h_flex().id(`rail-tab-${tab.id}`).size(32).flex_none().items_center().justify_center().rounded(8).relative().cursor_pointer()
+      .when(on, e => e.bg(accentWash(t, "24")).border(1).border_color(accentWash(t, "66"))).hover(e => e.bg(t.hover))
+      .tooltip(label).accessibility_label(label)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("right", (_e,cx) => { cx.stop_propagation(); openOverlay({ mod:"daily-side", kind:"popup", width:160, height:120, props:{menu:"tab",tab:tab.id} }); })
+      .on_click(() => run("tab.select", { id: tab.id }))
+      .child(info.program?.icon ? (info.program.tint ? svg(info.program.icon).size(16).flex_none().text_color(on ? t.foreground : t.muted) : image(info.program.icon).size(16).flex_none()) : icon("terminal",16))
+      .when(Boolean(dot), e => e.child(div().absolute().top(3).right(3).size(7).rounded_full().bg(dot)
+        .when(stat === "working", d => d.loop("opacity", { from: 0.35, to: 1, period: 1200 }))));
   }
   tabRow(t, tab, info, agentsHere) {
     const on = tab.active, status = tab.status;
@@ -255,7 +284,7 @@ export default class DailySide extends View {
     return rowLook(h_flex().id(`tab-${tab.id}`).h(34).flex_none().min_w(0).items_center().gap(8).px(8).rounded(8).relative()
       .when(ds?.source, e => e.opacity(0.5)).when(ds?.dim, e => e.opacity(0.4))
       .hover(e => e.bg(t.hover).text_color(t.foreground)), t, { selected: on, blocked })
-      .text_color(on ? t.foreground : t.muted).cursor_pointer()
+      .text_color(on ? t.foreground : t.muted).cursor_pointer().when(on, e => e.child(accentBar(t)))
       .on_hover((hovered, cx) => {
         if (hovered) this.hoveredTab = tab.id;
         else { if (this.hoveredTab === tab.id) this.hoveredTab = null; this.dragLeave("tab", tab.id, cx); }
@@ -344,29 +373,32 @@ export default class DailySide extends View {
     run("layout.show", { id: panel.id });
   }
   // Arc's favourites: shortcuts for the panels around the terminals.
-  favorites(t, well, wellHover) {
+  favorites(t, well, wellHover, narrow = false) {
     const root = layout(), panel = findNode(root, "panel"), body = findNode(root, "panel-body"), boards = findNode(root, "boards"), skillshare = findNode(root, "skillshare-panel");
     const open = panel && !panel.hidden ? body?.active : null;
     const badge = shared("boards.profile-needs");
     const needs = badge?.profile === activeProfile() ? badge.count : 0;
-    const panelTile = (id, glyph, label, on = open === id, badge = 0) => this.tile(t, `fav-${id}`, glyph, label, on, wellHover, () => this.togglePanel(id), badge);
-    return h_flex().mt(5).mb(6).p(3).gap(4).rounded(8).bg(well).flex_none()
+    const panelTile = (id, glyph, label, on = open === id, badge = 0) => this.tile(t, `fav-${id}`, glyph, label, on, wellHover, () => this.togglePanel(id), badge, narrow);
+    return (narrow ? v_flex().items_center().p(2).gap(2) : h_flex().mt(5).mb(6).p(3).gap(4)).rounded(8).bg(well).flex_none()
+      .when(narrow, e => e.child(this.tile(t, "fav-search", "search", "Run a command · ⇧⌘P", false, wellHover, () => run("app.palette"), 0, true)))
       .child(panelTile("boards", "layers", "Boards · ⇧⌘B", boards && !boards.hidden, needs))
       .child(panelTile("files", "folder", "Files · ⇧⌘F"))
       .child(panelTile("changes", "git-compare", "Changes · ⇧⌘C"))
-      .child(this.tile(t, "fav-more", "more", "More panels and settings", Boolean(skillshare && !skillshare.hidden), wellHover, () => openOverlay({ mod: "daily-side", kind: "popup", width: 220, height: 175, props: { menu: "more" } })));
+      .child(this.tile(t, "fav-more", "more", "More panels and settings", Boolean(skillshare && !skillshare.hidden), wellHover, () => openOverlay({ mod: "daily-side", kind: "popup", width: 220, height: 175, props: { menu: "more" } }), 0, narrow));
   }
-  tile(t, id, glyph, label, on, wellHover, action, badge = 0) {
-    return v_flex().id(id).flex_1().h(44).gap(2).items_center().justify_center().rounded(6).relative()
+  tile(t, id, glyph, label, on, wellHover, action, badge = 0, narrow = false) {
+    return v_flex().id(id).when(narrow, e => e.size(32).flex_none()).when(!narrow, e => e.flex_1().h(44).gap(2)).items_center().justify_center().rounded(6).relative()
       .when(on, e => e.bg(wellHover).border(1).border_color(t.border)).text_color(on ? t.foreground : t.muted)
       .hover(e => e.bg(wellHover).text_color(t.foreground)).cursor_pointer().tooltip(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action)
       .child(glyph === "more" ? svg("mods/daily-side/more.svg").size(16).flex_none() : icon(glyph, 16))
-      .child(div().text_size(10).font_medium().child(label.split(" · ")[0].replace("More panels and settings", "More")))
-      .when(badge > 0, e => e.child(h_flex().absolute().top(4).right(6).h(16).min_w(16).px(4).rounded(8).items_center().justify_center().bg(t.blocked).text_color(t.background).text_size(10).font_semibold().child(String(badge))));
+      .when(!narrow, e => e.child(div().text_size(10).font_medium().child(label.split(" · ")[0].replace("More panels and settings", "More"))))
+      .when(badge > 0 && narrow, e => e.child(div().absolute().top(3).right(3).size(7).rounded_full().bg(t.blocked)))
+      .when(badge > 0 && !narrow, e => e.child(h_flex().absolute().top(4).right(6).h(16).min_w(16).px(4).rounded(8).items_center().justify_center().bg(t.blocked).text_color(t.background).text_size(10).font_semibold().child(String(badge))));
   }
-  tabRows(t, shown, ps, ag) {
+  tabRows(t, shown, ps, ag, narrow = false) {
     const tabs = shown?.tabs ?? [], pinned = new Set(shared("tabs.pinned") ?? []);
+    if (narrow) return tabs.map(tab => this.railTab(t, tab, this.tabInfo(tab, ps, ag), ag.filter(a => a.tab === tab.id)));
     this.pinnedSet = pinned;
     this.tabIndex = new Map(tabs.map((tab, i) => [tab.id, i]));
     this.tabKeys = new Map();
@@ -401,31 +433,61 @@ export default class DailySide extends View {
       `${group.linked === true ? "Worktree · " : group.linked === false ? "Main checkout · " : "Checkout · "}${labels.filter(label => label === group.label).length > 1 ? `${group.label} · ${root.split(/[/\\]/).filter(Boolean).at(-1)}` : group.label}`,
       root, group.tabs)), ...(other.length ? section("", "Other tabs", "Tabs without a detected checkout", other) : [])];
   }
-  profileFooter(t, narrow, ag, well) {
-    const list = profiles(), active = profileSettings(), count = list.reduce((sum,p) => sum + (p.id === active.id ? 0 : hiddenNeeds(ag, p.id)), 0);
-    const mark = h_flex().size(20).flex_none().items_center().justify_center().rounded(6).bg(active.color).text_color(markInk(active.color)).text_size(10).font_semibold().child(active.mark);
-    const trigger = h_flex().id("profile-trigger").h(34).gap(8).min_w(0).items_center().rounded(8).relative()
-      .when(narrow, e => e.w(34).justify_center()).when(!narrow, e => e.flex_1().px(8))
-      .child(mark)
-      .when(!narrow, e => e.child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(active.name)))
-      .when(count > 0, e => e.child(div().when(narrow, x => x.absolute().top(0).right(0).bg(t.popover).rounded(6).px(3)).text_size(10).font_semibold().text_color(t.blocked).child(String(count))))
-      .when(list.length > 1, e => e.bg(well).cursor_pointer().hover(x => x.bg(t.hover))
-        .tooltip(`${active.name} · Switch profile${count ? ` · ${count} need you in other profiles` : ""}`)
-        .accessibility_label(`${active.name}, switch profile${count ? `, ${count} need you in other profiles` : ""}`)
-        .when(!narrow, x => x.child(svg("mods/daily-side/chevron-up.svg").size(12).flex_none()))
-        .on_mouse_down("left", (ev, cx) => {
-          cx.stop_propagation();
-          this.profileAnchor = { x: ev.position.x - (ev.local_position?.x ?? 0), y: ev.position.y - (ev.local_position?.y ?? 0) };
-        })
-        .on_click(() => this.openProfilePicker(this.profileAnchor)));
+  // Sideways scroll over the sidebar switches profile: one step per gesture, no wrap-around.
+  swipe(e, cx) {
+    const lines = e.delta_lines, dx = lines ? lines.x * 40 : e.delta.x, dy = lines ? lines.y * 40 : e.delta.y;
+    const now = Date.now();
+    if (e.touch_phase === "started" || now - (this.swipeAt ?? 0) > 400) { this.swipeX = 0; this.swipeDone = false; }
+    this.swipeAt = now;
+    if (e.touch_phase === "ended" || e.touch_phase === "cancelled") { this.swipeX = 0; this.swipeDone = false; return; }
+    if (this.swipeDone || Math.abs(dx) <= Math.abs(dy)) return;
+    this.swipeX = (this.swipeX ?? 0) + dx;
+    if (Math.abs(this.swipeX) < 60) return;
+    this.swipeDone = true;
+    const list = profiles(), i = list.findIndex(p => p.id === activeProfile()), next = list[i + (this.swipeX < 0 ? 1 : -1)];
+    if (next) { setProfile(next.id); cx.notify(); }
+  }
+  // Dock badge: agents blocked in other profiles. Only the sidebar copy sets it, and only on change.
+  syncBadge(n) {
+    if (n === this.badge) return;
+    this.badge = n;
+    if (!checking()) setBadge(n ? String(n) : null);
+  }
+  profileFooter(t, narrow, ag, well, cx) {
+    const list = profiles(), active = profileSettings(), by = waitingByProfile(ag);
+    const blockedElsewhere = list.reduce((n, p) => n + (p.id === active.id ? 0 : by.get(p.id)?.blocked.length ?? 0), 0);
+    this.syncBadge(blockedElsewhere);
+    // Profile carousel, centred like Arc's: every profile as a mark, the active one sitting in a well.
+    // A waiting profile gets one badge: red with the count when an agent there needs you, blue when they only finished.
+    // Click switches; right-click (or clicking the active one) opens that profile's menu.
+    const menu = (p) => {
+      const rows = (p.id === active.id ? 0 : 1) + 1 + (list.indexOf(p) > 0) + (list.indexOf(p) < list.length - 1) + 2;
+      openOverlay({ mod: "daily-side", kind: "popup", width: 216, height: rows * 31 + 10 + 9, props: { menu: "profile", profile: p.id } });
+    };
+    const tile = (p, i) => {
+      const on = p.id === active.id, w = on ? null : by.get(p.id), words = w ? waitWords([{ profile: p, ...w }]) : "";
+      const label = on ? `${p.name} · Right-click for options` : `${words || p.name}${i < 9 ? ` · ⌃⌘${i + 1}` : ""}`;
+      return h_flex().id(`profile-tile-${p.id}`).size(30).flex_none().items_center().justify_center().rounded(8).relative().cursor_pointer()
+        .when(on, e => e.bg(well)).hover(x => x.bg(t.hover))
+        .child(h_flex().size(20).flex_none().items_center().justify_center().rounded(6).bg(p.color)
+          .text_color(markInk(p.color)).text_size(10).font_semibold().opacity(on || w ? 1 : 0.5).child(p.mark))
+        .when(Boolean(w), x => x.child(waitBadge(t, w, `profile-badge-${p.id}`)))
+        .tooltip(label).accessibility_label(label)
+        .on_mouse_down("left", (_e, c) => c.stop_propagation())
+        .on_mouse_down("right", (_e, c) => { c.stop_propagation(); menu(p); })
+        .on_click(() => on ? menu(p) : setProfile(p.id));
+    };
+    const carousel = (narrow ? v_flex() : h_flex()).id("profile-carousel").gap(2).items_center().justify_center()
+      .when(!narrow, e => e.flex_1().min_w(0).overflow_x_scroll())
+      .children(list.map(tile));
     const button = (id, glyph, label, action) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded(8).text_color(t.muted).hover(e => e.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).accessibility_label(label).on_mouse_down("left", (_e,c) => c.stop_propagation()).on_click(action).child(icon(glyph, 15));
     return h_flex().w_full().flex_none().items_center().gap(4)
-      .when(narrow, e => e.flex_col().pb(8)).when(!narrow, e => e.h(44))
-      .when(!narrow || list.length > 1, e => e.child(trigger))
+      .when(narrow, e => e.flex_col().pb(8)).when(!narrow, e => e.h(44).px(8))
       .child(button("app-settings", "settings", "Settings", () => run("app.settings", {})))
-      .child(button("fold-sidebar", "sidebar", narrow ? "Expand sidebar" : "Fold sidebar", toggleSidebar));
+      .child(carousel)
+      .child(button("fold-sidebar", "sidebar", narrow ? "Expand sidebar · ⌘B" : "Fold sidebar · ⌘B", toggleSidebar));
   }
-  renderBody(t, shown, all, ag, narrow, well, wellHover) {
+  renderBody(t, shown, all, ag, narrow, well, wellHover, cx) {
     const active = activeProfile(), profileSpaces = all.filter(s => inProfile(s)), listOpen = this.listOpen();
     const mark = color(t, shown?.id), slot = profileSpaces.findIndex(s => s.id === shown?.id) + 1;
     const activeSpaces = profileSpaces.filter(s => s.id !== shown?.id && ag.some(a => a.space === s.id && a.status !== "idle")).slice(0, 4);
@@ -452,7 +514,7 @@ export default class DailySide extends View {
           .on_hover((hovered, cx) => { if (!hovered) this.dragLeave("space", s.id, cx); })
           .when(ds && !ds.source, e => ds.valid ? e.cursor_grabbing() : e.cursor_no_drop())
           .when(ds?.line, e => e.child(div().absolute().left(6).right(6).h(2).rounded_full().bg(t.accent).when(ds.line === "top", l => l.top(-1)).when(ds.line === "bottom", l => l.bottom(-1))))
-          .when(s.id === shown?.id, e => e.bg(t.spaceSelected ?? t.selected).text_color(t.foreground).font_semibold())
+          .when(s.id === shown?.id, e => e.bg(accentWash(t, "1a")).text_color(t.foreground).font_semibold().child(accentBar(t)))
           .when(s.id !== shown?.id, e => e.text_color(t.muted))
           .hover(e => e.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.spaces.menu(s); })
@@ -461,7 +523,7 @@ export default class DailySide extends View {
           .when(profileIndex <= 9, e => e.child(keycap(profileIndex)));
       }));
     const blockedOther = ag.find(a => a.status === "blocked" && this.needs(a) && a.space !== shown?.id && profileOf(all.find(s => s.id === a.space)) === active);
-    const ps = panes(), tabRows = this.tabRows(t, shown, ps, ag);
+    const ps = panes(), tabRows = this.tabRows(t, shown, ps, ag, narrow);
     const activeTab = shown?.tabs.find(tab => tab.active);
     const activePane = ps.find(p => p.tab === activeTab?.id && p.focused && p.cwd) ?? ps.find(p => p.tab === activeTab?.id && p.cwd);
     const main = activePane?.cwd && this.worktrees.get(this.worktreeKey(shown?.machine, activePane.cwd))?.main;
@@ -478,20 +540,23 @@ export default class DailySide extends View {
         .child(spaceToggle).child(list).child(div().h(1).flex_none().bg(t.border))))
       .when(Boolean(blockedOther) && !narrow, e => e.child(h_flex().h(32).flex_none().items_center().gap(8).px(8).rounded(8).border(1).border_color(`${t.blocked}66`).bg(`${t.blocked}14`).text_color(t.blocked).cursor_pointer()
         .on_click(() => run("pane.focus", {terminal:blockedOther.address})).child(div().size(6).flex_none().rounded_full().bg(t.blocked)).child(div().flex_1().truncate().text_size(12).child(`${blockedOther.space_name} needs you`)).child(keycap("J"))))
-      .when(narrow, e => e.items_center().children(dotSpaces.map(s => {
-        const waiting = ag.some(a => a.space === s.id && this.needs(a)), mark = color(t,s.id);
-        const label = `${s.name}${waiting ? " · Needs you" : ""}`;
+      .when(narrow, e => e.items_center().child(this.favorites(t, well, wellHover, true)).children(dotSpaces.map(s => {
+        const here = ag.filter(a => a.space === s.id), mark = color(t,s.id);
+        const blocked = here.some(a => a.status === "blocked" && this.needs(a)), done = !blocked && here.some(a => a.status === "done");
+        const waiting = blocked || done, dot = blocked ? t.blocked : t.done;
+        const label = `${s.name}${blocked ? " · Needs you" : done ? " · Done" : ""}`;
         return h_flex().id(`rail-space-${s.id}`).size(25).items_center().justify_center().rounded(6).relative().bg(mark).text_color(markInk(mark)).text_size(9).font_semibold().tooltip(label).accessibility_label(label).cursor_pointer().on_click(()=>run("space.select",{id:s.id})).child(initials(s.name))
-          .when(waiting, x=>x.child(div().absolute().top(0).right(0).size(7).rounded_full().bg(t.blocked)));
+          .when(waiting, x=>x.child(div().absolute().top(0).right(0).size(7).rounded_full().bg(dot)));
       })))
       .when(!narrow && Boolean(shown), e => e.child(h_flex().h(20).flex_none().px(8).items_center().text_size(11).font_medium().text_color(t.dim).child("Tabs")))
-      .child(v_flex().id("arc-tabs").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").gap(1).children(tabRows)
+      .when(narrow && tabRows.length > 0, e => e.child(div().w(20).h(1).flex_none().bg(t.border)))
+      .child(v_flex().id("arc-tabs").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").gap(1).when(narrow, e => e.w_full().items_center().gap(2)).children(tabRows)
         .when(Boolean(shown) && !narrow, e => e.child(h_flex().id("profile-new-tab").h(33).items_center().gap(8).px(8).text_color(t.muted).hover(x=>x.bg(t.hover)).cursor_pointer().on_click((_e,cx)=>this.newTab(cx)).child(icon("plus",14)).child(div().flex_1().text_size(12).child("New tab")).child(keycap("T"))))
         .when(Boolean(main) && !narrow, el => el.child(h_flex().id("open-main-checkout").h(33).items_center().gap(8).px(8).rounded(6).text_color(t.muted).hover(e => e.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .tooltip(`${mainTab ? "Switch to" : "Open a tab in"} ${main}`)
           .on_click(() => mainTab ? run("tab.select", { id: mainTab.id }) : run("tab.new", { space: shown.id, folder: main }))
           .child(icon("folder", 14)).child(div().flex_1().min_w(0).truncate().text_size(12).child(mainTab ? "Go to main checkout" : "Open main checkout")))))
-      .child(this.profileFooter(t, narrow, ag, well));
+      .child(this.profileFooter(t, narrow, ag, well, cx));
   }
   render(cx) {
     let t = theme();
@@ -507,16 +572,17 @@ export default class DailySide extends View {
     try { this.spaces.rows(t,true,all); } catch {}
     const root=layout(), node=findNode(root,SIDEBAR.id); rememberWidth(root,node); const narrow=!expanded(node?.size?.px??DEFAULT_SIDEBAR_WIDTH);
     const inbox=ag.filter(a=>profileOf(all.find(s=>s.id===a.space))===activeProfile()&&this.needs(a)); setAgentOrder(inbox.concat(ag.filter(a=>profileOf(all.find(s=>s.id===a.space))===activeProfile()&&!this.needs(a))).map(a=>a.address));
-    const p = profileSettings(), dark = isDark(t), hue = p.tint === "profile" || !shown ? p.color : color(t, shown.id), tint = mix(t.chrome, hue, dark ? 0.12 : 0.09);
-    // The space's colour belongs to the space level only: the wash behind the sidebar and the selected
-    // space row. The selected tab is a neutral raised card, so it never outshouts the space.
-    t = { ...t, selected: t.raised, spaceSelected: mix(tint, hue, dark ? 0.30 : 0.24) };
-    const well = dark ? "#ffffff09" : "#ffffff60", wellHover = dark ? "#ffffff1c" : "#ffffffc0";
+    // The theme alone colours the sidebar (no space or profile wash). The selected space row uses the
+    // theme's own selection; the selected tab is a neutral raised card.
+    const dark = isDark(t), tint = t.chrome;
+    t = { ...t, selected: t.raised, spaceSelected: t.selected };
+    const well = accentWash(t, "24"), wellHover = accentWash(t, "38");
     return v_flex().id("arc-root").size_full().relative().bg(tint).text_color(t.foreground)
+      .on_scroll_wheel((e, cx) => this.swipe(e, cx))
       .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx))
       .on_window_mouse_move((e, cx) => { if (this.drag && e.pressed_button !== "left") { this.drag = null; cx.notify(); } })
       .child(this.profileBadge(t, narrow))
-      .child(this.profileFade(cx, activeProfile(), this.renderBody(t, shown, all, ag, narrow, well, wellHover)));
+      .child(this.profileFade(cx, activeProfile(), this.renderBody(t, shown, all, ag, narrow, well, wellHover, cx)));
   }
   // Room for the window buttons. The footer's profile switcher is the one place that names the profile.
   profileBadge(t, narrow) {
@@ -528,14 +594,17 @@ export default class DailySide extends View {
   profileFade(cx, profile, body) {
     if (this.fadeProfile !== undefined && this.fadeProfile !== profile && !this.fading) {
       this.fading = true;
+      // Slide in from the side the new profile sits on: later profiles come from the right.
+      const ids = profiles().map(p => p.id);
+      this.fadeFrom = ids.indexOf(profile) > ids.indexOf(this.fadeProfile) ? 24 : -24;
       cx.timer.after(16, c => { this.fading = false; c.notify(); });
     }
     this.fadeProfile = profile;
     const hidden = this.fading;
-    return v_flex().id("profile-fade").flex_1().min_h(0).relative()
+    return v_flex().id("profile-clip").flex_1().min_h(0).overflow_hidden().child(v_flex().id("profile-fade").size_full().relative()
       .transition("opacity", { duration: hidden ? 0 : 240, easing: "ease-out" })
-      .transition("top", { duration: hidden ? 0 : 280, easing: "ease-out" })
-      .opacity(hidden ? 0 : 1).top(hidden ? 10 : 0)
-      .child(body);
+      .transition("left", { duration: hidden ? 0 : 260, easing: "ease-out" })
+      .opacity(hidden ? 0 : 1).left(hidden ? (this.fadeFrom ?? 24) : 0)
+      .child(body));
   }
 }

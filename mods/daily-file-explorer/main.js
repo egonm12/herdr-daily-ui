@@ -60,7 +60,7 @@ function inSheet() {
 // What a folder shows for the changes inside it: the one kind they all are, a conflict if there
 // is one, else "M".
 const mix = (a, b) => (!a || a === b ? b : a === "U" || b === "U" ? "U" : "M");
-const markColor = (t, mark) => (mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked);
+const markColor = (t, mark) => (mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.ansi3);
 
 // What went wrong, as a toast's title.
 function failed(r) {

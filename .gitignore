@@ -1,3 +1,25 @@
+# This folder is the live Herdr home; only the daily UI is tracked.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/DESIGN.md
+!/keys.json
+!/layouts/
+/layouts/*
+!/layouts/daily.json
+!/themes/
+/themes/*
+!/themes/daily-light.json
+!/themes/daily-dark.json
+!/tests/
+/tests/*
+!/tests/daily-profiles.test.mjs
+!/mods/
+/mods/*
+!/mods/daily-*/
+
+# Written by Herdr, or machine-local
 .DS_Store
 *.error
 gpui-kit.d.ts
@@ -5,3 +27,4 @@ herdr.d.ts
 jsconfig.json
 node_modules/
 __pycache__/
+mods/daily-boards/local.json

@@ -351,7 +351,7 @@ export default class Changes extends View {
     }
     const f = row.file, name = f.path.split("/").pop();
     return h_flex().id(`change-${f.path}`).w_full().h(28).flex_none().pl(8 + row.indent).pr(8).gap(8).items_center().rounded(6).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
-      .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
+      .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.ansi3).child(f.status))
       .child(div().flex_1().min_w(0).truncate().child(name))
       .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
       .when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));

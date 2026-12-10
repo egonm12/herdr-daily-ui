@@ -2,7 +2,7 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, layout, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
 import { findNode } from "./sidebar.js";
-import { activeProfile, profiles } from "./profile.js";
+import { activeProfile, addProfile, profiles, reorderProfile, setProfile } from "./profile.js";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function confirmTabClose(id, title) {
@@ -79,7 +79,7 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
-    if (options.menu === "tab" || options.menu === "more") return;
+    if (options.menu === "tab" || options.menu === "more" || options.menu === "profile") return;
     if (options.menu !== "space") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
@@ -129,7 +129,7 @@ export class SidebarMenu {
 
   openProfiles(options = {}) {
     closeOverlay(props().overlay);
-    openOverlay({mod: "daily-side", kind: "dialog", frame: "none", width: options.moveSpace ? 420 : 820, height: options.moveSpace ? 510 : 620,
+    openOverlay({mod: "daily-side", ...(options.moveSpace ? { kind: "dialog" } : { kind: "window", key: "daily-profiles" }), frame: "none", width: options.moveSpace ? 420 : 884, height: options.moveSpace ? 510 : 696,
       props: {profileView: "settings", ...options}});
   }
   spaceItems() {
@@ -151,6 +151,10 @@ export class SidebarMenu {
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
+      { label: "Theme…", icon: "circle-check", action: () => {
+        closeOverlay(props().overlay);
+        openOverlay({ mod: "daily-side", kind: "window", key: "daily-space-theme", frame: "none", width: 704, height: 596, props: { profileView: "space-theme", space: id } });
+      } },
       { label: "Boards settings…", icon: "layers", action: () => {
         closeOverlay(props().overlay);
         openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 460, height: 400, props: { profileView: "space-boards", space: id } });
@@ -175,6 +179,21 @@ export class SidebarMenu {
     ];
   }
 
+  // A profile's menu in the footer carousel (right-click a mark).
+  profileItems() {
+    const list = profiles(), i = list.findIndex(p => p.id === this.options.profile), p = list[i];
+    if (!p) return [];
+    const done = (action) => () => { closeOverlay(props().overlay); action(); };
+    return [
+      ...(p.id !== activeProfile() ? [{ label: `Switch to ${p.name}`, icon: "check", hint: i < 9 ? `⌃⌘${i + 1}` : "", action: done(() => setProfile(p.id)) }] : []),
+      { label: "Edit profile…", icon: "square-pen", action: () => this.openProfiles({ profile: p.id }) },
+      ...(i > 0 ? [{ label: "Move left", icon: "chevron-left", action: done(() => reorderProfile(p.id, -1)) }] : []),
+      ...(i < list.length - 1 ? [{ label: "Move right", icon: "chevron-right", action: done(() => reorderProfile(p.id, 1)) }] : []),
+      { label: "New profile…", icon: "plus", separated: true, action: () => { const n = addProfile(); this.openProfiles({ profile: n.id }); } },
+      { label: "Manage profiles…", icon: "settings", action: () => this.openProfiles({ profile: p.id }) },
+    ];
+  }
+
   moreItems() {
     const panel = findNode(layout(), "skillshare-panel");
     const done = (action) => () => { closeOverlay(props().overlay); action(); };
@@ -194,7 +213,7 @@ export class SidebarMenu {
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "tab" ? this.tabItems() : this.options.menu === "more" ? this.moreItems() : this.machines();
+    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "tab" ? this.tabItems() : this.options.menu === "more" ? this.moreItems() : this.options.menu === "profile" ? this.profileItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(13)
       // The popup is sized to its rows; the color swatches scroll instead of spilling over the border.

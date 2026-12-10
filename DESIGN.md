@@ -186,6 +186,9 @@ A warm, low-chroma stone palette with one cool accent and four reserved status h
 - **Done blue** (`done-blue`): an agent finished while you weren't looking. Check mark plus "Done".
 - **Idle stone** (`idle-stone`): an agent waiting for input. A hollow 7px ring.
 
+### Git marks
+File status letters use the terminal palette, not the status hues: added `ansi2` (green), modified `ansi3` (amber-brown), deleted and conflicted `ansi1` (red). Signal red stays reserved for agents and destructive actions.
+
 ### Space hues
 Each space gets one of nine strong hues (`#1b8a7e`, `#c8653a`, `#3f74d9`, `#7461e0`, `#2f8f55`, `#c24f84`, `#367b9d`, `#986e34`, `#8a536d`), chosen in the space menu or hashed from its id (`space-mark.js`). Tile ink is black or white by luminance.
 
@@ -269,6 +272,9 @@ Quiet until selected.
 
 ### Cards (Boards)
 Paper on linen, hairline border, 8px radius, 8×10px padding; a meta line (11px dim) and a title (12px, 500). Status tags are fully round, tinted 12% in their own colour.
+
+### Changes list
+Files grouped by folder: a 28px header with chevron, folder icon, the last two path segments (full path on hover), file count and +/− totals; files indented 20px beneath it showing only their name. Over 8 folders, all start folded except the open file's. Over 200 visible rows the list virtualizes. A 30px header names the open file above its diff.
 
 ### Panel tiles (sidebar favourites)
 Four equal tiles in a well: a 16px icon over a 10px label (Boards, Files, Changes, More). Active: hover-wash fill plus hairline.

@@ -3,7 +3,8 @@ import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
 export const expanded = width => typeof width === "number" && width >= 160;
-export const railWidth = () => window()?.platform === "macos" ? 76 : 44;
+// The rail stays slim on every platform: on macOS the titlebar-gap strip makes room for the window buttons.
+export const railWidth = () => 48;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
 export const sidebarWidthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
 export const resizeSidebar = px => run("layout.resize", { ...SIDEBAR, px });
@@ -17,7 +18,11 @@ export const hideSidebar = () => {
   run("layout.hide", SIDEBAR); run("layout.show", MARGIN);
   if (macos()) run("layout.show", TITLEBAR_GAP);
 };
-export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide", MARGIN); run("layout.hide", TITLEBAR_GAP); };
+export const showSidebar = () => {
+  run("layout.show", SIDEBAR); run("layout.hide", MARGIN);
+  const folded = !expanded(findNode(layout(), SIDEBAR.id)?.size?.px ?? DEFAULT_SIDEBAR_WIDTH);
+  run(folded && macos() ? "layout.show" : "layout.hide", TITLEBAR_GAP);
+};
 // Hide or show the sidebar outright (the keyboard toggle), keeping its width.
 export function toggleSidebarHidden() {
   const root = layout(), sidebar = findNode(root, SIDEBAR.id);
@@ -58,10 +63,10 @@ export function toggleSidebar() {
     rememberWidth(root, sidebar);
     const remembered = shared(sidebarWidthKey());
     resizeSidebar(expanded(width) ? width : expanded(remembered) ? remembered : DEFAULT_SIDEBAR_WIDTH);
-    if (sidebar.hidden) showSidebar();
+    if (sidebar.hidden) showSidebar(); else run("layout.hide", TITLEBAR_GAP);
     return;
   }
   setShared(sidebarWidthKey(), width);
   if (sidebarMode() === "hide") hideSidebar();
-  else resizeSidebar(railWidth());
+  else { resizeSidebar(railWidth()); if (macos()) run("layout.show", TITLEBAR_GAP); }
 }

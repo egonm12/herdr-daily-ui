@@ -1,7 +1,7 @@
 // Open PRs and assigned Jira issues for the shown space, with settings in a gear popup.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, exec, openOverlay, panes, props, setShared, shared, spaces, theme, window } from "herdr";
+import { appHome, checking, closeOverlay, exec, openOverlay, panes, props, readTextFile, setShared, shared, spaces, theme, window } from "herdr";
 import { activeProfile, profileOf, profileSettings } from "./profile.js";
 import { rowLook, tint } from "./status.js";
 import { color as spaceColor } from "./space-mark.js";
@@ -9,7 +9,15 @@ import { color as spaceColor } from "./space-mark.js";
 const FIELDS = "number,title,repository,isDraft,url,createdAt,updatedAt";
 const JQL = "assignee = currentUser() AND statusCategory != Done";
 
-const LEGACY_JIRA_SITE = "";
+// The Jira site for spaces that set none, from the untracked mods/daily-boards/local.json:
+// { "jiraSite": "https://company.atlassian.net" }. Empty: such spaces show no Jira issues.
+let LEGACY_JIRA_SITE = "";
+async function loadLocal() {
+  try {
+    const site = JSON.parse(await readTextFile(`${appHome()}/mods/daily-boards/local.json`) ?? "{}").jiraSite;
+    if (typeof site === "string") LEGACY_JIRA_SITE = site.trim().replace(/\/+$/, "").toLowerCase();
+  } catch { /* no local settings */ }
+}
 const projectKey = /^[A-Z][A-Z0-9_]{0,30}$/;
 const githubSource = /^[\w.-]+(?:\/[\w.-]+)?$/;
 const unique = (items, key) => [...new Map(items.map(item => [key(item), item])).values()];
@@ -158,7 +166,7 @@ export default class Boards extends View {
     this.copied = null;
     this.projectInput = InputState.new({ placeholder: "Jira project key, such as TEAM" });
     if (checking() || props()?.view === "settings") return;
-    this.refresh(cx);
+    cx.spawn(async cx => { await loadLocal(); this.refresh(cx); });
     // Check once a minute whether the chosen interval has passed.
     cx.timer.every(60 * 1000, cx => {
       const every = boardSettings().refreshMin * 60000;
