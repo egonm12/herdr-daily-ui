@@ -32,3 +32,7 @@ A personal layout for the [Herdr app](https://herdr.dev): a sidebar of spaces gr
 - Boards uses the `gh` CLI for pull requests. Jira issues use the `jira` CLI, run through [`fnox`](https://github.com/jdx/fnox) for the API token, and only for the site in the Jira CLI's own config. Set a space's sources under Spaces > Boards.
 - Files opens files in a `file-editor` mod pane, which is not part of this repository.
 - Profiles: the copies of `profile.js` and `status.js` in the mods must stay identical.
+
+## License
+
+MIT, see `LICENSE`. The file icons in `mods/daily-file-explorer/icons` have their own MIT license.
