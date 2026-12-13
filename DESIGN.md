@@ -102,8 +102,10 @@ components:
     typography: "{typography.label}"
     height: "20px"
   chip-done:
+    backgroundColor: "{colors.done-blue}"
     textColor: "{colors.done-blue}"
     typography: "{typography.label}"
+    rounded: "{rounded.full}"
     height: "20px"
   switcher-panel:
     backgroundColor: "{colors.popover}"
@@ -183,7 +185,7 @@ A warm, low-chroma stone palette with one cool accent and four reserved status h
 ### Status (reserved)
 - **Amber working** (`amber-working`): an agent is working. Spinner plus elapsed time.
 - **Signal red** (`signal-red`): an agent needs you, errors, destructive confirmation. The only status that gets a filled chip.
-- **Done blue** (`done-blue`): an agent finished while you weren't looking. Check mark plus "Done".
+- **Done blue** (`done-blue`): an agent finished while you weren't looking. It is unread news: a filled dot and an emphasised row name.
 - **Idle stone** (`idle-stone`): an agent waiting for input. A hollow 7px ring.
 
 ### Git marks
@@ -251,7 +253,7 @@ Quiet until selected.
 ### Status chips (`status.js`)
 - **Needs you:** filled signal red, paper text, a 6px paper dot, "Needs you", 20px tall, fully round.
 - **Working:** no fill; the trailed spinner (`mods/daily-side/spinner.svg`, 1000ms per turn) in amber plus elapsed time ("4m").
-- **Done:** no fill; a 13px check plus "Done" in done blue.
+- **Done:** unread news. A filled 7px dot in the theme's `done` colour, the partner of idle's hollow ring, plus "Done" when not compact. The row's name turns foreground and medium (tabs) or semibold (spaces), like an unread mail. Spaces show the dot without a count. Needs you wins: a space with a blocked agent shows only the red chip.
 - **Idle:** a hollow 7px ring in idle stone.
 - Compact variants drop the label. Every surface must render status through this module.
 

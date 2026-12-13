@@ -4,6 +4,7 @@
 !/README.md
 !/LICENSE
 !/DESIGN.md
+!/docs/
 !/keys.json
 !/layouts/
 /layouts/*
@@ -28,3 +29,4 @@ jsconfig.json
 node_modules/
 __pycache__/
 mods/daily-boards/local.json
+mods/daily-inbox/local.json
