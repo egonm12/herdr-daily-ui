@@ -18,7 +18,7 @@ export default class Confirm extends View {
   yes() {
     const p = props();
     closeOverlay(p.overlay);
-    run(p.command.name, p.command.args ?? {});
+    for (const c of p.commands ?? [p.command]) run(c.name, c.args ?? {});
   }
 
   render(cx) {

@@ -36,6 +36,8 @@ const DRAG_FROM = 2;
 // The header's height with its border: under it, the pointer is over the list. Bare (in the
 // sheet, as Herdr 0.1.19 draws its own Files there) it is 32 and has no border.
 const HEAD = 43, BARE_HEAD = 32;
+const ROW_HEIGHT = 28, EXPAND_LIMIT = 40;
+const EXPAND_MOTION = { duration: 200, easing: "ease-out" };
 // How long the last change can be taken back. The key for it works wherever the keyboard is,
 // so one pressed by habit, long after, must find nothing.
 const UNDO_FOR = 5 * 60000;
@@ -352,6 +354,7 @@ export default class Files extends View {
         this.context.watch?.pending?.cancel();
       }
       this.cursor = this.scrollTo = null;
+      this.expanding?.clear();
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.git = EMPTY_GIT; this.nestedGit = new Map(); this.error = null; this.limited = false;
@@ -565,6 +568,7 @@ export default class Files extends View {
     const swap = path => path === from ? to : path.startsWith(from + "/") ? to + path.slice(from.length) : path;
     if (this.cursor) this.cursor = swap(this.cursor);
     const entry = this.take(from);
+    for (const path of this.expanding?.keys() ?? []) if (ops.within(path, from)) this.expanding.delete(path);
     this.folders = new Set([...this.folders].map(swap));
     this.entries = new Map([...this.entries].map(([path, list]) => [swap(path), list]));
     const list = this.entries.get(ops.parent(to));
@@ -587,7 +591,11 @@ export default class Files extends View {
   gone(path) {
     if (this.cursor && ops.within(this.cursor, path)) this.cursor = ops.parent(path);
     this.take(path);
-    for (const folder of [...this.folders]) if (ops.within(folder, path)) { this.folders.delete(folder); this.entries.delete(folder); }
+    for (const folder of [...this.folders]) if (ops.within(folder, path)) {
+      this.folders.delete(folder);
+      this.entries.delete(folder);
+      this.expanding?.delete(folder);
+    }
   }
 
   // Takes an entry out of its folder's list, and returns it.
@@ -626,16 +634,23 @@ export default class Files extends View {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
         this.folders.delete(folder);
         this.entries.delete(folder);
+        this.expanding?.delete(folder);
       }
     } else {
       this.folders.add(path);
+      (this.expanding ??= new Map()).set(path, { entering: true });
       if (this.entry(path)?.repo) this.refresh(cx);
       else if (!this.entries.has(path) && !this.pending.has(path)) {
         const context = this.context;
         this.pending.add(path);
         cx.spawn(async cx => {
           try { await this.loadFolder(path, context); }
-          catch (e) { if (this.current(context)) this.error = String(e); }
+          catch (e) {
+            if (this.current(context)) {
+              if (!this.entries.has(path)) this.expanding.delete(path);
+              this.error = String(e);
+            }
+          }
           finally { if (this.context === context) this.pending.delete(path); cx.notify(); }
         });
       }
@@ -674,6 +689,7 @@ export default class Files extends View {
   reveal(cx) {
     const path = this.activeFile();
     if (!path) return notify({ title: "Cannot reveal this file", body: "The active editor file must be inside the folder shown in Files." });
+    this.expanding?.clear();
     for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) this.folders.add(path.slice(0, i));
     this.handle.focus();
     this.cursor = this.scrollTo = path;
@@ -708,12 +724,35 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // Wait for the first draw with children, including when the folder listing is asynchronous.
+  // Keep the names fixed so a refresh cannot add more rows to this animation.
+  expandMotion(path, entries, limit, cx) {
+    const motion = this.expanding?.get(path);
+    if (!motion || !entries) return null;
+    if (!motion.names) {
+      if (!entries.length) { this.expanding.delete(path); return null; }
+      motion.names = new Set(entries.slice(0, Math.min(EXPAND_LIMIT, limit)).map(entry => entry.name));
+      cx.timer.after(16, cx => {
+        if (this.expanding.get(path) !== motion) return;
+        motion.entering = false;
+        cx.notify();
+        cx.timer.after(EXPAND_MOTION.duration + 40, cx => {
+          if (this.expanding.get(path) !== motion) return;
+          this.expanding.delete(path);
+          cx.notify();
+        });
+      });
+    }
+    return motion;
+  }
+
   // `s`: what every row needs. { dark, parent: the folder's name, ignored: it is inside an
-  // ignored folder, git: marks from the enclosing repo, shown: the row to highlight (shown()) }
-  rows(prefix, depth, out, t, s) {
+  // ignored folder, git: marks from the enclosing repo, highlight: the row to highlight }
+  rows(prefix, depth, out, t, s, cx) {
     if (out.length >= TOTAL || depth > 40) return out;
     const d = this.drag, aim = this.over?.dir ?? null;
-    for (const entry of this.entries.get(prefix) ?? []) {
+    const entries = this.entries.get(prefix), motion = this.expandMotion(prefix, entries, TOTAL - out.length, cx);
+    for (const entry of entries ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const absolute = ops.under(this.root, path);
@@ -727,12 +766,16 @@ export default class Files extends View {
       // A drop goes into the folder the pointer is on, or the one the file under it is in.
       const into = entry.dir ? path : prefix;
       const target = aim !== null && aim !== "" && ops.within(path, aim);
+      const animating = motion?.names.has(entry.name), entering = animating && motion.entering;
+      const dragging = Boolean(d?.moving) && !d.out && d.path === path;
       this.tree.push(path);
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(8).items_center().rounded(8).cursor_pointer()
+      out.push(h_flex().id(`file-${path}`).h(entering ? 0 : ROW_HEIGHT).flex_none().pl(8 + depth * 18).pr(8).gap(8).items_center().rounded(8).cursor_pointer()
+        .when(Boolean(animating), el => el.overflow_hidden()
+          .transition("height", EXPAND_MOTION).transition("opacity", EXPAND_MOTION))
         .when(target, el => el.bg(path === aim ? t.selected : t.hover))
         .when(!target && path === s.highlight, el => el.bg(t.selected))
         .when(!target && path !== s.highlight, el => el.hover(st => st.bg(t.hover)))
-        .when(Boolean(d?.moving) && !d.out && d.path === path, el => el.opacity(0.5))
+        .when(Boolean(animating) || dragging, el => el.opacity(entering ? 0 : dragging ? 0.5 : 1))
         // Herdr's file drag: the name follows the pointer, and a terminal takes it as a path.
         // The move within the list is this panel's own, on the same press.
         .drag_paths([absolute], { on: this.on ?? null })
@@ -758,7 +801,7 @@ export default class Files extends View {
           .child(image("mods/daily-file-explorer/icons/git.svg").size(14))))
         // A file says what happened to it; a folder only that something inside changed.
         .when(Boolean(mark), el => el.child(entry.dir ? div().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div().text_size(11).text_color(markColor(t, mark)).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t, { ...s, parent: entry.name, ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git });
+      if (entry.dir && open) this.rows(path, depth + 1, out, t, { ...s, parent: entry.name, ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git }, cx);
     }
     return out;
   }
@@ -860,7 +903,7 @@ export default class Files extends View {
     });
     this.tree = [];
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
-    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, parent: this.root?.split("/").pop(), ignored: this.inIgnored, git: this.git, highlight });
+    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, parent: this.root?.split("/").pop(), ignored: this.inIgnored, git: this.git, highlight }, cx);
     if (this.scrollTo) {
       const index = this.tree.indexOf(this.scrollTo);
       if (index >= 0) { this.scroll.scroll_to_item(index); this.scrollTo = null; }
