@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox prototype · Herdr daily</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root, [data-theme="light"] {
+  --chrome:#ece8e1; --canvas:#f5f2ed; --surface:#ffffff; --popover:#fffefb; --raised:#ffffff;
+  --hover:#3a2a100f; --selected:#0b71691f; --border:#3a2a101c; --input:#3a2a1030;
+  --fg:#1f1c17; --muted:#57514a; --dim:#6b645b; --idle:#a19a8f;
+  --accent:#0b7169; --accent-fg:#ffffff; --solid:#1f1c17; --solid-fg:#fffdf8;
+  --working:#975700; --blocked:#b9321c; --done:#2a5fcf; --term:#ffffff; --sel:#c9e7e2;
+  --acme:#c2410c; --northwind:#7a45c8;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --chrome:#121110; --canvas:#161513; --surface:#1a1917; --popover:#252320; --raised:#2b2926;
+  --hover:#ffffff0f; --selected:#4fd1bf24; --border:#ffffff17; --input:#ffffff26;
+  --fg:#efece6; --muted:#aca69c; --dim:#8b857b; --idle:#6c675f;
+  --accent:#4fd1bf; --accent-fg:#0d1715; --solid:#efece6; --solid-fg:#161513;
+  --working:#f0b44c; --blocked:#ff7b63; --done:#7ea9ff; --term:#1a1917; --sel:#24453f;
+  color-scheme: dark;
+}
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; }
+body { background:#8f877b; font:400 12px/1.45 "Geist", system-ui, -apple-system, sans-serif; color:var(--fg);
+  display:flex; flex-direction:column; align-items:center; gap:12px; padding:16px; min-height:100vh; }
+[data-theme="dark"] body, body[data-theme="dark"] { background:#2b2824; }
+::selection { background:var(--sel); }
+button { font:inherit; color:inherit; cursor:pointer; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
+/* prototype controls, outside the window */
+.proto { display:flex; gap:8px; align-items:center; color:#fffdf8; font-size:11px; width:min(1280px,100%); }
+.proto b { font-weight:600; margin-right:auto; }
+.proto button { background:#0000002e; border:1px solid #ffffff38; border-radius:6px; height:26px; padding:0 10px; color:#fffdf8; }
+.proto button:hover { background:#00000052; }
+
+/* window */
+.win { width:min(1280px,100%); height:min(800px, calc(100vh - 70px)); min-height:620px; display:flex; border-radius:12px; overflow:hidden;
+  background:var(--chrome); box-shadow:0 24px 60px -20px #0000008c; border:1px solid #0000002e; }
+
+/* sidebar */
+.side { width:248px; flex:none; display:flex; flex-direction:column; padding:44px 12px 12px; gap:12px; }
+.side h1 { font-size:15px; font-weight:600; margin:0 4px; }
+.tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:2px; padding:3px; border-radius:8px; background:var(--hover); }
+.tile { height:46px; border:1px solid transparent; background:none; border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; font-size:10px; font-weight:500; color:var(--muted); position:relative; }
+.tile:hover { background:var(--hover); color:var(--fg); }
+.tile[aria-pressed="true"] { background:var(--surface); border-color:var(--border); color:var(--fg); }
+.tile svg { width:16px; height:16px; }
+.tile .busy { position:absolute; top:4px; left:6px; width:12px; height:12px; color:var(--working); display:none; }
+.tile .busy svg { width:12px; height:12px; animation:spin 1s linear infinite; }
+.tile .badge { position:absolute; top:4px; right:8px; min-width:15px; height:15px; padding:0 4px; border-radius:99px; background:var(--blocked); color:#fffdf8; font-size:9px; line-height:15px; font-weight:600; }
+.side .label { font-size:11px; font-weight:500; color:var(--dim); margin:4px 4px 0; }
+.row { height:34px; border-radius:8px; display:flex; align-items:center; gap:8px; padding:0 8px; color:var(--muted); }
+.row.sel { background:var(--surface); color:var(--fg); font-weight:500; }
+.mark { width:18px; height:18px; border-radius:4px; color:#fff; font-size:10px; font-weight:600; display:grid; place-items:center; flex:none; }
+.kbd { margin-left:auto; font-size:10px; font-weight:500; color:var(--dim); border:1px solid var(--border); border-radius:4px; padding:0 4px; height:16px; line-height:14px; }
+
+/* work column */
+.work { flex:1; min-width:0; display:flex; flex-direction:column; padding:8px 0 8px; }
+.pane { flex:1; margin:0 0 0 0; background:var(--term); border:1px solid var(--border); border-radius:8px; display:flex; flex-direction:column; overflow:hidden; }
+.pane-h { height:32px; flex:none; display:flex; align-items:center; gap:8px; padding:0 10px; font-size:13px; font-weight:500; border-bottom:1px solid var(--border); }
+.pane-h .branch { font-size:11px; color:var(--dim); font-weight:500; }
+.term { flex:1; padding:12px 14px; font:500 13px/1.55 "JetBrains Mono", ui-monospace, monospace; color:var(--fg); white-space:pre; overflow:hidden; }
+.term .c { color:var(--dim); } .term .g { color:var(--accent); }
+
+/* inbox column */
+.col { width:368px; flex:none; display:flex; flex-direction:column; padding:8px; gap:0; }
+.panel { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--canvas); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.ph { height:44px; flex:none; display:flex; align-items:center; gap:8px; padding:0 8px 0 12px; border-bottom:1px solid var(--border); background:var(--surface); }
+.ph .t { font-size:13px; font-weight:600; }
+.ph .n { font-size:11px; color:var(--dim); font-weight:500; }
+.ph .sp { flex:1; }
+.iconbtn { width:26px; height:26px; border-radius:6px; border:0; background:none; display:grid; place-items:center; color:var(--muted); }
+.iconbtn:hover { background:var(--hover); color:var(--fg); }
+.iconbtn svg { width:14px; height:14px; }
+.seg { display:flex; height:24px; padding:2px; border-radius:6px; background:var(--hover); gap:2px; }
+.seg button { border:0; background:none; border-radius:4px; padding:0 7px; font-size:11px; font-weight:500; color:var(--muted); }
+.seg button[aria-pressed="true"] { background:var(--surface); color:var(--fg); box-shadow:0 0 0 1px var(--border); }
+
+.list { flex:1; overflow:auto; padding:6px 8px 12px; scrollbar-width:thin; scrollbar-color:var(--input) transparent; }
+.sec { display:flex; align-items:center; gap:6px; height:28px; padding:0 4px; margin-top:8px; font-size:11px; font-weight:500; color:var(--dim); border:0; background:none; width:100%; text-align:left; }
+.sec:first-child { margin-top:0; }
+.sec .cnt { color:var(--dim); font-weight:500; }
+.sec svg { width:10px; height:10px; transition:transform .16s cubic-bezier(.2,.8,.2,1); }
+.sec[aria-expanded="false"] svg { transform:rotate(-90deg); }
+.items { display:flex; flex-direction:column; gap:4px; }
+.sec[aria-expanded="false"] + .items { display:none; }
+
+.card { display:block; width:100%; text-align:left; border:1px solid var(--border); background:var(--surface); border-radius:8px; padding:8px 10px; position:relative; transition:background .12s; }
+.card:hover { background:var(--popover); border-color:var(--input); }
+.card.ask { background:color-mix(in srgb, var(--blocked) 8%, var(--surface)); border-color:color-mix(in srgb, var(--blocked) 40%, transparent); }
+.card.run .outcome { color:var(--working); }
+.card.run .outcome svg { color:var(--working); animation:spin 1s linear infinite; }
+.card.run::after { content:""; position:absolute; left:10px; right:10px; bottom:0; height:2px; border-radius:2px; background:linear-gradient(90deg, transparent, var(--working), transparent); background-size:40% 100%; background-repeat:no-repeat; animation:sweep 1.6s cubic-bezier(.4,0,.6,1) infinite; opacity:.7; }
+@keyframes sweep { from { background-position:-40% 0; } to { background-position:140% 0; } }
+.live { flex:none; display:flex; flex-direction:column; gap:2px; padding:6px 8px; border-bottom:1px solid var(--border); background:color-mix(in srgb, var(--working) 6%, var(--canvas)); }
+.live button { display:flex; align-items:center; gap:8px; height:26px; border:0; background:none; border-radius:6px; padding:0 6px; text-align:left; font-size:11px; color:var(--muted); width:100%; }
+.live button:hover { background:var(--hover); color:var(--fg); }
+.live svg { width:12px; height:12px; color:var(--working); animation:spin 1s linear infinite; flex:none; }
+.live b { font-weight:500; color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:55%; }
+.live span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
+.live em { font-style:normal; color:var(--working); font-weight:500; font-variant-numeric:tabular-nums; }
+.card.new { animation:arrive .5s cubic-bezier(.16,1,.3,1); }
+@keyframes arrive { from { background:var(--selected); } }
+.meta { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); min-height:20px; }
+.meta .area { color:var(--muted); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.meta .guess { text-decoration:underline dotted; text-underline-offset:3px; }
+.meta .chip { margin-left:auto; }
+.title { font-size:12px; font-weight:500; color:var(--fg); margin-top:2px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.outcome { font-size:11px; color:var(--muted); margin-top:3px; display:flex; gap:5px; align-items:center; }
+.outcome svg { width:12px; height:12px; flex:none; color:var(--dim); }
+.others { font-size:11px; color:var(--dim); padding:10px 4px 0; }
+
+/* chips, after status.js */
+.chip { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 7px; border-radius:99px; font-size:11px; font-weight:500; white-space:nowrap; flex:none; }
+.chip svg { width:13px; height:13px; }
+.chip.needs { background:var(--blocked); color:#fffdf8; }
+.chip.needs::before { content:""; width:6px; height:6px; border-radius:99px; background:#fffdf8; }
+.chip.work { color:var(--working); padding:0 2px; }
+.chip.work svg { animation:spin 1s linear infinite; }
+.chip.done { color:var(--done); padding:0 2px; }
+.chip.draft { background:color-mix(in srgb, var(--done) 12%, transparent); color:var(--done); }
+.chip.idle { color:var(--idle); padding:0 2px; }
+.chip.idle::before { content:""; width:7px; height:7px; border-radius:99px; border:1.5px solid currentColor; }
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* detail */
+.detail { flex:1; overflow:auto; padding:12px; display:flex; flex-direction:column; gap:14px; }
+.quote { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+.quote .src { font-size:11px; color:var(--dim); margin-top:6px; }
+.facts { display:grid; grid-template-columns:88px 1fr; gap:6px 8px; align-items:center; font-size:12px; }
+.facts dt { color:var(--dim); font-size:11px; font-weight:500; }
+.facts dd { margin:0; display:flex; gap:6px; align-items:center; }
+.link { border:0; background:none; padding:0; color:var(--accent); font-size:11px; font-weight:500; text-decoration:underline; text-underline-offset:3px; }
+.h { font-size:11px; font-weight:500; color:var(--dim); margin:0 0 -6px; }
+.tl { list-style:none; margin:0; padding:0; }
+.tl li { display:grid; grid-template-columns:16px 1fr; gap:10px; position:relative; padding-bottom:12px; }
+.tl li:not(:last-child)::after { content:""; position:absolute; left:7.5px; top:18px; bottom:0; width:1px; background:var(--border); }
+.dot { width:16px; height:16px; display:grid; place-items:center; margin-top:1px; color:var(--dim); }
+.dot svg { width:13px; height:13px; }
+.dot.ok { color:var(--done); } .dot.run { color:var(--working); } .dot.run svg { animation:spin 1s linear infinite; }
+.dot.need { color:var(--blocked); } .dot.plain::before { content:""; width:7px; height:7px; border-radius:99px; background:var(--idle); }
+.tl .what { font-size:12px; color:var(--fg); }
+.tl .when { font-size:11px; color:var(--dim); }
+.tl .res { margin-top:5px; border:1px solid var(--border); background:var(--surface); border-radius:6px; padding:6px 8px; font-size:11px; color:var(--muted); display:flex; gap:6px; align-items:flex-start; }
+.tl .res svg { width:13px; height:13px; flex:none; margin-top:1px; color:var(--dim); }
+.tl .res b { color:var(--fg); font-weight:500; }
+.err { color:var(--blocked); }
+.actions { display:flex; flex-wrap:wrap; gap:6px; padding:10px 12px; border-top:1px solid var(--border); background:var(--surface); flex:none; }
+.btn { height:32px; padding:0 14px; border-radius:8px; border:0; background:var(--solid); color:var(--solid-fg); font-weight:500; font-size:12px; }
+.btn:hover { filter:brightness(1.12); }
+.btn.ol { height:32px; background:var(--surface); color:var(--fg); border:1px solid var(--input); padding:0 12px; }
+.btn.ol:hover { background:var(--hover); filter:none; }
+.btn.red { background:var(--blocked); color:#fffdf8; }
+.answer { display:flex; gap:6px; width:100%; }
+.answer input { flex:1; }
+input.in, textarea.in { height:32px; border-radius:8px; border:1px solid var(--input); background:var(--surface); color:var(--fg); padding:0 10px; font:inherit; font-size:12px; }
+input.in:focus, textarea.in:focus { outline:none; border-color:var(--accent); }
+
+/* inbox agent composer */
+.composer { flex:none; padding:8px; border-top:1px solid var(--border); background:var(--surface); }
+.composer form { display:flex; align-items:flex-end; gap:6px; border:1px solid var(--input); border-radius:8px; padding:4px 4px 4px 10px; background:var(--surface); }
+.composer form:focus-within { border-color:var(--accent); }
+.composer textarea { flex:1; border:0; background:none; resize:none; color:var(--fg); font:400 12px/1.5 "Geist", system-ui, sans-serif; padding:4px 0; min-height:24px; max-height:120px; }
+.composer textarea:focus { outline:none; }
+.composer textarea::placeholder { color:var(--dim); }
+.composer .send { width:26px; height:26px; border-radius:6px; border:0; background:var(--solid); color:var(--solid-fg); display:grid; place-items:center; flex:none; }
+.composer .send svg { width:13px; height:13px; }
+.composer .hint { display:flex; gap:8px; font-size:10px; color:var(--dim); padding:5px 2px 0; }
+.composer .hint .k { border:1px solid var(--border); border-radius:4px; padding:0 4px; font-weight:500; }
+.convo { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
+.msg { font-size:12px; border-radius:8px; padding:7px 10px; max-width:92%; }
+.msg.me { align-self:flex-end; background:var(--selected); color:var(--fg); }
+.msg.ag { align-self:flex-start; background:var(--surface); border:1px solid var(--border); color:var(--fg); }
+.msg.ag .who { font-size:10px; font-weight:500; color:var(--dim); display:flex; gap:4px; align-items:center; margin-bottom:2px; }
+.msg.ag .who svg { width:11px; height:11px; }
+.msg.ag.run .who { color:var(--working); } .msg.ag.run .who svg { animation:spin 1s linear infinite; }
+.msg .refs { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; }
+.msg .ref { border:1px solid var(--border); border-radius:99px; background:var(--canvas); font-size:11px; padding:1px 8px; color:var(--muted); }
+.msg .ref:hover { color:var(--fg); border-color:var(--input); }
+.tl .me .what { background:var(--selected); border-radius:6px; padding:4px 8px; display:inline-block; }
+.dot.me { color:var(--accent); }
+
+/* capture overlay */
+.scrim { position:fixed; inset:0; display:none; align-items:flex-start; justify-content:center; padding-top:18vh; background:#00000014; }
+.scrim.open { display:flex; }
+.cap { width:520px; background:var(--popover); border:1px solid var(--border); border-radius:12px; box-shadow:0 18px 48px -12px #00000059, 0 2px 6px #0000001f; padding:6px; animation:pop .18s cubic-bezier(.16,1,.3,1); }
+@keyframes pop { from { opacity:0; transform:translateY(-6px) scale(.985); } }
+.cap textarea { width:100%; border:0; background:none; resize:none; color:var(--fg); font:400 14px/1.5 "Geist", system-ui, sans-serif; padding:10px 10px 6px; min-height:46px; max-height:180px; }
+.cap textarea:focus { outline:none; }
+.cap textarea::placeholder { color:var(--dim); }
+.cap .foot { display:flex; align-items:center; gap:8px; padding:6px 10px 6px; font-size:11px; color:var(--dim); border-top:1px solid var(--border); }
+.cap .foot .ctx { display:flex; gap:6px; align-items:center; margin-right:auto; }
+.cap .k { border:1px solid var(--border); border-radius:4px; padding:0 4px; font-size:10px; font-weight:500; }
+
+/* toast */
+.toast { position:fixed; right:28px; bottom:28px; width:300px; background:var(--popover); border:1px solid var(--border); border-radius:12px; box-shadow:0 18px 48px -12px #00000059; padding:10px 12px; display:none; gap:10px; align-items:flex-start; cursor:pointer; animation:pop .22s cubic-bezier(.16,1,.3,1); }
+.toast.open { display:flex; }
+.toast svg { width:14px; height:14px; color:var(--done); margin-top:2px; flex:none; }
+.toast b { display:block; font-size:12px; font-weight:500; }
+.toast span { font-size:11px; color:var(--muted); }
+
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body data-theme="light">
+
+<div class="proto">
+  <b>Inbox prototype · press ⌘I (or Ctrl+I) to capture</b>
+  <button id="tTheme">Dark</button>
+  <button id="tReset">Reset</button>
+</div>
+
+<div class="win" id="win">
+  <aside class="side">
+    <h1>Acme Safety</h1>
+    <div class="tiles" role="group" aria-label="Panels">
+      <button class="tile" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="3.5" height="11" rx="1"/><rect x="6.25" y="2.5" width="3.5" height="7" rx="1"/><rect x="10.5" y="2.5" width="3.5" height="9" rx="1"/></svg>Boards</button>
+      <button class="tile" aria-pressed="true" id="tileInbox"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 9.5 3.8 3.3a1 1 0 0 1 1-.8h6.4a1 1 0 0 1 1 .8L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/><path d="M2 9.5h3.2l.8 1.7h4l.8-1.7H14"/></svg>Inbox<span class="busy" id="busy"></span><span class="badge" id="badge">2</span></button>
+      <button class="tile" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4a1 1 0 0 1 1-1h3.3l1.4 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>Files</button>
+      <button class="tile" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="5" cy="4" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11" cy="8" r="1.6"/><path d="M5 5.6v4.8M5 8h4.4"/></svg>Changes</button>
+    </div>
+    <div class="label">Spaces</div>
+    <div class="row sel"><span class="mark" style="background:var(--acme)">H</span>Acme Safety<span class="kbd">⌘1</span></div>
+    <div class="row"><span class="mark" style="background:var(--northwind)">K</span>Northwind Community<span class="kbd">⌘2</span></div>
+    <div class="row"><span class="mark" style="background:#0f6f74">V</span>Vault<span class="kbd">⌘3</span></div>
+  </aside>
+
+  <main class="work">
+    <div class="pane">
+      <div class="pane-h">event processor: DLQ alert <span class="branch">ACME-3036</span></div>
+      <div class="term"><span class="c">$</span> claude
+<span class="g">●</span> Reading src/events/rollup.ts …
+<span class="g">●</span> The lock comes from updating zone and installation
+  status for every side-effect row. Two options:
+  1. Batch the roll-up per installation
+  2. Compute the roll-up on read (Jordy's idea)
+
+<span class="c">  Which one should I prototype first?</span></div>
+    </div>
+  </main>
+
+  <section class="col">
+    <div class="panel" id="panel"></div>
+  </section>
+</div>
+
+<div class="scrim" id="scrim">
+  <div class="cap" role="dialog" aria-label="Capture">
+    <textarea id="capText" rows="1" placeholder="Whatever is on your mind. An agent sorts it out."></textarea>
+    <div class="foot">
+      <span class="ctx">From <span class="mark" style="background:var(--acme);width:14px;height:14px;font-size:9px">H</span> Acme Safety</span>
+      <span><span class="k">↵</span> save</span><span><span class="k">⇧↵</span> new line</span><span><span class="k">esc</span></span>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8.5 6.5 12 13 4.5"/></svg><div><b id="toastT"></b><span id="toastB"></span></div></div>
+
+<script>
+const I = {
+  chev:'<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.8 5 6.3l2.5-2.5"/></svg>',
+  spin:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 2a6 6 0 1 1-6 6" opacity=".95"/></svg>',
+  check:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>',
+  back:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>',
+  plus:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+  obs:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M9 1.8 13.2 6l-1.6 6.4L7 14.2 3 11.4l1.2-5z"/><path d="M9 1.8 7 14.2"/></svg>',
+  mail:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 4.5 5.5 4 5.5-4"/></svg>',
+  cal:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5.5 1.8v2.4M10.5 1.8v2.4"/></svg>',
+  doc:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 1.8h5.2L12.5 5v9.2H4z"/><path d="M9 1.8V5h3.5M6 8.5h4.5M6 11h4.5"/></svg>',
+  term:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.5"/><path d="m4.5 6.5 2 1.8-2 1.8M8.5 10.2h3"/></svg>',
+  warn:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.8v3.8M8 11v.1"/></svg>',
+  up:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2"/></svg>',
+  bot:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="5" width="11" height="8.5" rx="2"/><path d="M8 2.5V5M6 9h.1M10 9h.1" stroke-linecap="round" stroke-width="1.8"/></svg>',
+  q:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M6.3 6.3a1.8 1.8 0 1 1 2.5 1.6c-.5.3-.8.6-.8 1.2M8 11v.1"/></svg>',
+};
+
+const now = () => { const d=new Date(); return d.toTimeString().slice(0,5); };
+
+function seed() { return [
+  { id:'coaches', text:'herinner me om een e-mail uit te sturen naar al mijn coaches vanuit de Engineering Lead rol, over de nieuwe tech debt flow', from:'Acme Safety', at:'09:12',
+    title:'Mail aan coaches over de tech debt flow', area:'Engineering Lead', type:'Task', level:'Draft', state:'draft',
+    outcome:['mail','Draft in Gmail, aan 6 coaches'],
+    tl:[ ['plain','Captured from Acme Safety','09:12'],
+         ['ok','Classified as task · Engineering Lead · draft','09:12', null, 'The text names the Engineering Lead role, so the space hint was ignored.'],
+         ['ok','Wrote a draft in Gmail','09:14', ['mail','<b>Tech debt: hoe we het vanaf nu oppakken</b><br>To: 6 coaches (Engineering Lead list) · in your voice']],
+         ['need','Waiting for you to read and send it','09:14'] ],
+    acts:[['btn','Open draft in Gmail'],['ol','I sent it'],['ol','File']] },
+  { id:'robin', text:'plan afspraak in mijn agenda morgenochtend om 10 uur met Robin', from:'Acme Safety', at:'10:03',
+    title:'Afspraak met Robin, morgen 10:00', area:'Northwind', type:'Task', level:'Draft', state:'draft',
+    outcome:['cal','Blocked in your calendar, invite not sent'],
+    tl:[ ['plain','Captured from Acme Safety','10:03'],
+         ['ok','Classified as task · Northwind · draft','10:03', null, 'Robin gets an invite, so this needs your send.'],
+         ['ok','Checked Robin\'s calendar: free 10:00–11:00','10:04'],
+         ['ok','Put the block in your work calendar','10:04', ['cal','<b>Sam / Robin</b><br>Tomorrow 10:00–10:30 · Google Calendar · invite held back']],
+         ['need','Waiting for you to send the invite','10:04'] ],
+    acts:[['btn','Send invite to Robin'],['ol','Open in Calendar'],['ol','File']] },
+  { id:'community', text:'zoek uit of we de community dag moeten verplaatsen', from:'Northwind Community', at:'08:40',
+    title:'Community dag verplaatsen?', area:'Northwind Community 2026', type:'Task', level:'Ask', state:'ask',
+    outcome:['q','Which one: the community day on 14 Nov or the meetup on 28 Nov?'],
+    tl:[ ['plain','Captured from Northwind Community','08:40'],
+         ['ok','Classified as task · Northwind Community 2026 · ask','08:40'],
+         ['need','Asked you a question','08:41', ['q','The project note lists two events. <b>Which one do you mean: the community day on 14 Nov or the meetup on 28 Nov?</b>']] ],
+    acts:[] },
+  { id:'dentist', text:'zet tandarts dinsdag 16:00 in mijn privé agenda', from:'Vault', at:'07:55',
+    title:'Tandarts dinsdag 16:00', area:'Health', type:'Task', level:'Do', state:'failed',
+    outcome:['warn','HEY is not signed in on this Mac'],
+    tl:[ ['plain','Captured from Vault','07:55'],
+         ['ok','Classified as task · Health · do','07:55'],
+         ['need','Could not add it to your HEY calendar','07:56', ['warn','<span class="err"><b>hey: not authenticated.</b></span> Run <b>hey auth login</b> in a terminal, then try again.']] ],
+    acts:[['btn','Try again'],['ol','Open agent terminal'],['ol','File']] },
+  { id:'wiki', text:'werk een draft uit van het document over de tech debt flow voor de Acme wiki, gebaseerd op de transcriptie van vandaag', from:'Acme Safety', at:'11:20',
+    title:'Document: tech debt flow voor de wiki', area:'Acme Safety', type:'Task', level:'Draft', state:'working', since:Date.now()-2*60e3,
+    outcome:['doc','Writing a draft note in 01-Projects/Acme Safety'],
+    tl:[ ['plain','Captured from Acme Safety','11:20'],
+         ['ok','Classified as task · Acme Safety · draft','11:20'],
+         ['run','Writing a draft document','11:21', ['term','Reading <b>transcription-summary-2026-10-19</b> · Sonnet · running for 2m']] ],
+    acts:[['ol','Watch agent'],['ol','Stop']] },
+  { id:'focus', text:'blok vrijdag 9 tot 11 focustijd', from:'Acme Safety', at:'Yesterday',
+    title:'Focustijd vrijdag 9:00–11:00', area:'Northwind', type:'Task', level:'Do', state:'done',
+    outcome:['cal','In your work calendar, no guests'],
+    tl:[ ['plain','Captured from Acme Safety','Yesterday 16:02'],
+         ['ok','Classified as task · Northwind · do','16:02'],
+         ['ok','Added to your work calendar','16:03', ['cal','<b>Focus</b> · Friday 9:00–11:00 · busy, no guests']] ],
+    acts:[['ol','Open in Calendar'],['btn','File']] },
+  { id:'workshop', text:'workshop over agentic coding voor de coaches?', from:'Acme Safety', at:'Yesterday',
+    title:'Workshop agentic coding voor coaches', area:'Engineering Lead', guess:true, type:'Idea', level:'Keep', state:'kept',
+    outcome:null,
+    tl:[ ['plain','Captured from Acme Safety','Yesterday 14:31'],
+
+         ['ok','Classified as idea · Engineering Lead (a guess) · keep','14:31', null, 'Could also be Community Lead.'] ],
+    acts:[['ol','Change area'],['ol','Make it a task'],['btn','File']] },
+  { id:'dock', text:'herdr: inbox teller in het dock icoon', from:'Vault', at:'Mon',
+    title:'Inbox-teller op het Dock-icoon', area:'AI', type:'Idea', level:'Keep', state:'kept', outcome:null,
+    tl:[ ['plain','Captured from Vault','Mon 20:15'], ['ok','Classified as idea · AI · keep','20:15'] ],
+    acts:[['ol','Make it a task'],['btn','File']] },
+]; }
+
+let items = seed(), view = null, filter = 'all', folds = {}, newest = null;
+
+const groups = [
+  ['needs','Needs you', i => ['draft','ask','failed'].includes(i.state)],
+  ['prog','In progress', i => ['classifying','working','captured'].includes(i.state)],
+  ['done','Done', i => i.state==='done'],
+  ['ideas','Ideas', i => i.state==='kept'],
+];
+
+function chip(i) {
+  const m = Math.max(1, Math.round((Date.now()-(i.since||Date.now()))/60e3));
+  switch (i.state) {
+    case 'ask': return '<span class="chip needs">Needs you</span>';
+    case 'failed': return '<span class="chip needs">Failed</span>';
+    case 'draft': return '<span class="chip draft">Draft ready</span>';
+    case 'captured': return `<span class="chip idle">Saved</span>`;
+    case 'classifying': return `<span class="chip work">${I.spin}Sorting</span>`;
+    case 'working': return `<span class="chip work">${I.spin}${m}m</span>`;
+    case 'done': return `<span class="chip done">${I.check}Done</span>`;
+    default: return '';
+  }
+}
+
+function card(i) {
+  const area = i.area ? `<span class="area ${i.guess?'guess':''}" title="${i.guess?'A guess: check it':''}">${i.area}</span><span>·</span><span>${i.type}</span>` : '<span class="area">Not sorted yet</span>';
+  const out = i.outcome ? `<div class="outcome">${I[i.outcome[0]]}<span>${i.outcome[1]}</span></div>` : '';
+  const run = ['working','classifying'].includes(i.state);
+  const step = run ? (i.state==='classifying' ? 'Sorting it out' : ((i.tl.filter(t=>t[0]==='run').pop()||[])[1] || 'Working')) : null;
+  const outR = run ? `<div class="outcome">${I.spin}<span>${esc(step)}…</span></div>` : null;
+  return `<button class="card ${run?'run':''} ${i.state==='ask'||i.state==='failed'?'ask':''} ${i.id===newest?'new':''}" data-id="${i.id}">
+    <div class="meta">${area}<span>·</span><span>${i.at}</span>${chip(i)}</div>
+    <div class="title">${esc(i.title||i.text)}</div>${outR||out}</button>`;
+}
+
+function esc(s){ return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+function renderList() {
+  const shown = items.filter(i => filter==='all' || (filter==='tasks' ? i.type!=='Idea' : i.type==='Idea'));
+  const need = items.filter(i => ['ask','failed'].includes(i.state)).length;
+  let h = `<div class="ph"><span class="t">Inbox</span><span class="n">${items.length} items</span><span class="sp"></span>
+    <div class="seg" role="group" aria-label="Filter">${['all','tasks','ideas'].map(f=>`<button data-f="${f}" aria-pressed="${filter===f}">${f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>
+    <button class="iconbtn" id="capBtn" title="Capture (⌘I)">${I.plus}</button>
+    <button class="iconbtn" title="Open 00-Inbox in Obsidian">${I.obs}</button></div>${liveStrip()}<div class="list">`;
+  for (const [k,label,pred] of groups) {
+    const g = shown.filter(pred); if (!g.length) continue;
+    const open = folds[k] ?? (k!=='done');
+    h += `<button class="sec" data-k="${k}" aria-expanded="${open}">${I.chev}${label}<span class="cnt">${g.length}</span></button><div class="items">${g.map(card).join('')}</div>`;
+  }
+  h += `<div class="others">Also in 00-Inbox: 2 transcriptions, 2 .fit files, 1 .html file. Open them in Obsidian.</div></div>`;
+  const convo = '';
+  panel.innerHTML = h.replace('<div class="list">', `<div class="list" id="list">${convo}`) + composer('Ask the inbox agent: "send all drafts", "file everything that\'s done"…');
+  const l = document.getElementById('list'); if (chat.length) l.scrollTop = 0; if (chat.length>6) chat.splice(0, chat.length-6);
+  badge.textContent = need; badge.style.display = need ? '' : 'none';
+  updateBusy();
+}
+
+function renderDetail(i) {
+  const facts = i.area ? `<dl class="facts">
+      <dt>Belongs to</dt><dd><span class="${i.guess?'guess':''}">${i.area}</span>${i.guess?'<span style="color:var(--dim);font-size:11px">a guess</span>':''}<button class="link">Change</button></dd>
+      <dt>Kind</dt><dd>${i.type}</dd>
+      <dt>Agent may</dt><dd>${{Do:'Do it, nobody else involved',Draft:'Draft it, you send',Ask:'Ask you first',Keep:'Nothing, keep the idea'}[i.level]}</dd>
+      <dt>File</dt><dd style="color:var(--muted)">00-Inbox/${(i.title||'untitled').replace(/[:?]/g,'')}.md</dd></dl>` : '';
+  const tl = i.tl.map(([k,what,when,res,note]) => `<li class="${k}"><span class="dot ${k}">${k==='ok'?I.check:k==='run'?I.spin:k==='need'?I.warn:k==='me'?I.up:''}</span><div>
+      <div class="what">${what}</div><div class="when">${when}${note?` · ${note}`:''}</div>
+      ${res?`<div class="res">${I[res[0]]}<div>${res[1]}</div></div>`:''}</div></li>`).join('');
+  const acts = i.acts.map(([k,l]) => `<button class="btn ${k==='ol'?'ol':''}" data-a="${l}">${l}</button>`).join('');
+  panel.innerHTML = `<div class="ph"><button class="iconbtn" id="back" title="Back (esc)">${I.back}</button><span class="t" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.title||'Sorting…')}</span>${chip(i)}</div>
+    <div class="detail">
+      <div class="quote">${esc(i.text)}<div class="src">You wrote this at ${i.at}, in ${i.from}</div></div>
+      ${facts}
+      <p class="h">What happened</p><ol class="tl">${tl}</ol>
+    </div>
+    ${acts?`<div class="actions">${acts}</div>`:''}${composer(i.state==='ask' ? 'Answer the agent, or tell it what to do instead…' : 'Tell the agent what to do next with this…')}`;
+  const d = panel.querySelector('.detail'); d.scrollTop = d.scrollHeight;
+}
+
+function composer(ph) {
+  return `<div class="composer"><form id="cform"><textarea id="ctext" rows="1" placeholder="${ph}"></textarea><button class="send" title="Send (↵)">${I.up}</button></form>
+    <div class="hint"><span><span class="k">⌘L</span> instruct the agent</span><span>dictation types here too</span></div></div>`;
+}
+
+const chat = [];
+function msg(m) {
+  if (m.me) return `<div class="msg me">${esc(m.text)}</div>`;
+  return `<div class="msg ag ${m.run?'run':''}"><div class="who">${m.run?I.spin:I.bot}Inbox agent</div>${m.text}${m.refs?`<div class="refs">${m.refs.map(r=>`<button class="ref" data-ref="${r[0]}">${esc(r[1])}</button>`).join('')}</div>`:''}</div>`;
+}
+
+function say(text) {
+  if (view) return sayItem(items.find(i=>i.id===view), text);
+  return capture(text);
+  chat.push({me:true,text}); const pending={run:true,text:'Working on it…'}; chat.push(pending); render();
+  const s = text.toLowerCase();
+  setTimeout(() => {
+    chat.splice(chat.indexOf(pending),1);
+    if (/file|opberg|archive|klaar|done/.test(s)) {
+      const done = items.filter(i=>i.state==='done'); items = items.filter(i=>i.state!=='done');
+      chat.push({text:`Filed ${done.length} done item${done.length===1?'':'s'}.`, refs:done.map(i=>[i.id,i.title])});
+    } else if (/draft|send|verstuur/.test(s)) {
+      const d = items.filter(i=>i.state==='draft');
+      chat.push({text:`${d.length} drafts are waiting. I won't send anything in your name; open each one to send it.`, refs:d.map(i=>[i.id,i.title])});
+    } else {
+      const i = { id:'a'+Date.now(), text, from:'Inbox agent', at:now(), title:text.charAt(0).toUpperCase()+text.slice(1,58), area:'Northwind', guess:true, type:'Task', level:'Draft', state:'working', since:Date.now(), outcome:['doc','Working on it'],
+        tl:[['me','You asked the inbox agent: “'+esc(text)+'”',now()],['run','Working on it','just now']], acts:[['ol','Watch agent'],['ol','Stop']] };
+      items.unshift(i); newest=i.id;
+      chat.push({text:'That\'s new work, so I made it an item and started on it.', refs:[[i.id,i.title]]});
+    }
+    render();
+  }, 1600);
+}
+
+function sayItem(i, text) {
+  const s = text.toLowerCase(), t = now();
+  i.tl.push(['me', esc(text), t]);
+  i.tl.push(['run','Inbox agent is on it','just now']);
+  i.state='working'; i.since=Date.now(); i.acts=[['ol','Watch agent'],['ol','Stop']]; render();
+  setTimeout(() => {
+    i.tl.pop();
+    let res, out;
+    if (/korter|shorter|toon|tone|informeler|herschrijf|rewrite/.test(s)) { res=['mail','<b>Draft rewritten</b><br>Shorter, same recipients · still not sent']; out=['mail','Draft rewritten in Gmail']; i.state='draft'; i.acts=[['btn','Open draft in Gmail'],['ol','I sent it'],['ol','File']]; }
+    else if (/verzet|move|later|11|ander tijdstip/.test(s)) { res=['cal','<b>Block moved</b><br>Tomorrow 11:00–11:30 · Robin is free · invite held back']; out=['cal','Moved to 11:00, invite not sent']; i.state='draft'; i.acts=[['btn','Send invite to Robin'],['ol','File']]; }
+    else if (/14 nov|community dag|eerste|first/.test(s)) { res=['doc','<b>Options note written</b><br>01-Projects/Northwind Community 2026/Community dag verplaatsen.md']; out=['doc','Options note ready for you']; i.state='draft'; i.area='Northwind Community 2026'; i.guess=false; i.acts=[['btn','Open note in Obsidian'],['ol','File']]; }
+    else if (/ingelogd|logged in|probeer|try/.test(s)) { res=['cal','<b>Tandarts</b> · Tuesday 16:00–16:45 · HEY calendar']; out=['cal','In your HEY calendar']; i.state='done'; i.acts=[['btn','File']]; }
+    else { res=['term','<b>Done what you asked.</b> The full transcript is in the agent terminal.']; out=['term','Follow-up done']; i.state='draft'; i.acts=[['ol','Open agent terminal'],['ol','File']]; }
+    i.tl.push(['ok', i.state==='done'?'Done':'Did the follow-up', now(), res]);
+    if (i.state==='draft') i.tl.push(['need','Waiting for you', now()]);
+    i.outcome=out; render();
+  }, 2200);
+}
+
+function liveStrip(){
+  const r = items.filter(i=>['working','classifying'].includes(i.state)); if (!r.length) return '';
+  return `<div class="live" aria-live="polite">${r.map(i=>{ const m=Math.max(0,Math.round((Date.now()-(i.since||Date.now()))/60e3));
+    const step = i.state==='classifying'?'Sorting it out':((i.tl.filter(t=>t[0]==='run').pop()||[])[1]||'Working');
+    return `<button data-ref="${i.id}">${I.spin}<b>${esc(i.title||i.text)}</b><span>${esc(step)}</span><em>${m?m+'m':'now'}</em></button>`; }).join('')}</div>`;
+}
+function updateBusy(){ const n=items.filter(i=>['working','classifying'].includes(i.state)).length; busy.innerHTML=I.spin; busy.style.display=n?'block':'none'; tileInbox.title = n ? `${n} agent${n>1?'s':''} working` : ''; }
+function render(){ updateBusy(); view ? renderDetail(items.find(i=>i.id===view)) : renderList(); }
+
+panel.addEventListener('click', e => {
+  const c = e.target.closest('.card'); if (c) { view=c.dataset.id; return render(); }
+  const s = e.target.closest('.sec'); if (s) { folds[s.dataset.k] = s.getAttribute('aria-expanded')!=='true'; return render(); }
+  const f = e.target.closest('[data-f]'); if (f) { filter=f.dataset.f; return render(); }
+  if (e.target.closest('#back')) { view=null; return render(); }
+  if (e.target.closest('#capBtn')) return openCap();
+  const r = e.target.closest('[data-ref]'); if (r) { if (items.some(i=>i.id===r.dataset.ref)) { view=r.dataset.ref; render(); } return; }
+  const a = e.target.closest('[data-a]'); if (a) act(a.dataset.a);
+});
+
+function act(a) {
+  const i = items.find(x=>x.id===view);
+  const t = now();
+  if (/^(Send invite|I sent it)/.test(a)) {
+    i.tl.pop(); i.tl.push(['ok', a.startsWith('Send')?'You sent the invite to Robin':'You marked the mail as sent', t]);
+    i.state='done'; i.outcome=[i.outcome[0], a.startsWith('Send')?'Invite sent to Robin':'Sent to 6 coaches'];
+    i.acts=[['btn','File']];
+  } else if (a==='Try again') {
+    i.tl.push(['run','Trying again','just now']); i.state='working'; i.since=Date.now(); i.acts=[['ol','Watch agent']];
+    setTimeout(()=>{ i.tl.pop(); i.tl.push(['ok','Added to your HEY calendar', now(), ['cal','<b>Tandarts</b> · Tuesday 16:00–16:45']]); i.state='done'; i.outcome=['cal','In your HEY calendar']; i.acts=[['btn','File']]; render(); }, 2200);
+  } else if (a==='File') {
+    i.tl.push(['run','A filing agent is moving it out of the Inbox','just now']); i.acts=[];
+    render();
+    setTimeout(()=>{ items=items.filter(x=>x!==i); view=null; render(); toast('Filed', `${i.title} → ${i.type==='Idea'?'02-Areas/':'Archive/'}${i.area}`); }, 1400);
+    return;
+  } else if (a==='Make it a task') {
+    i.type='Task'; i.level='Draft'; i.state='working'; i.since=Date.now(); i.tl.push(['plain','You made it a task', t]); i.tl.push(['run','Working out a first draft','just now']); i.acts=[['ol','Watch agent']];
+  } else return;
+  render();
+}
+
+// capture
+function openCap(){ scrim.classList.add('open'); capText.value=''; capText.focus(); }
+function closeCap(){ scrim.classList.remove('open'); }
+document.addEventListener('keydown', e => {
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='i') { e.preventDefault(); openCap(); }
+  else if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='l') { e.preventDefault(); document.getElementById('ctext')?.focus(); }
+  else if (e.key==='Escape') { if (scrim.classList.contains('open')) closeCap(); else if (view) { view=null; render(); } }
+});
+panel.addEventListener('submit', e => { e.preventDefault(); const v=ctext.value.trim(); if (v) say(v); });
+panel.addEventListener('keydown', e => {
+  if (e.target.id==='ctext' && e.key==='Enter' && !e.shiftKey) { e.preventDefault(); const v=e.target.value.trim(); if (v) say(v); }
+});
+panel.addEventListener('input', e => { if (e.target.id==='ctext') { e.target.style.height='auto'; e.target.style.height=e.target.scrollHeight+'px'; } });
+scrim.addEventListener('mousedown', e => { if (e.target===scrim) closeCap(); });
+capText.addEventListener('input', () => { capText.style.height='auto'; capText.style.height=capText.scrollHeight+'px'; });
+capText.addEventListener('keydown', e => {
+  if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); const v=capText.value.trim(); closeCap(); if (v) capture(v); }
+});
+
+function capture(text) {
+  const id='c'+Date.now(), t=now();
+  const i = { id, text, from:'Acme Safety', at:t, title:null, area:null, type:null, level:null, state:'captured', outcome:null,
+    tl:[['plain','Captured from Acme Safety',t]], acts:[['ol','File']] };
+  items.unshift(i); newest=id; render();
+  setTimeout(()=>{ i.state='classifying'; i.since=Date.now(); i.tl.push(['run','Sorting it out','just now']); render(); }, 500);
+  setTimeout(()=>{ classify(i); render(); }, 2600);
+}
+
+function classify(i) {
+  const s=i.text.toLowerCase(); i.tl.pop();
+  const title = i.text.charAt(0).toUpperCase()+i.text.slice(1);
+  i.title = title.length>60 ? title.slice(0,57)+'…' : title;
+  if (/berg .*op|file |opbergen|archiveer/.test(s)) {
+    Object.assign(i,{ area:'Inbox', type:'Task', level:'Do', state:'working', since:Date.now(), outcome:['doc','Filing done items'] });
+    i.tl.push(['ok','Classified as an instruction about the Inbox · do', now()]); i.tl.push(['run','Filing done items','just now']);
+    setTimeout(()=>{ const done=items.filter(x=>x.state==='done'); items=items.filter(x=>x.state!=='done');
+      i.tl.pop(); i.tl.push(['ok',`Filed ${done.length} item${done.length===1?'':'s'}`, now(), ['doc', done.map(d=>'<b>'+esc(d.title)+'</b> → Archive/'+d.area).join('<br>')||'Nothing was done yet']]);
+      i.state='done'; i.outcome=['doc',`Filed ${done.length} item${done.length===1?'':'s'}`]; i.acts=[['btn','File']]; render(); toast('Filed', i.outcome[1]); }, 2200);
+    i.acts=[['ol','Watch agent']];
+  } else if (/mail|agenda|afspraak|invite|met \w+/.test(s)) {
+    const cal=/agenda|afspraak/.test(s);
+    Object.assign(i,{ area: /coach|engineering lead/.test(s)?'Engineering Lead':'Northwind', type:'Task', level:'Draft', state:'working', since:Date.now(), outcome:[cal?'cal':'mail', cal?'Checking calendars':'Writing a draft'] });
+    i.tl.push(['ok',`Classified as task · ${i.area} · draft`, now()]); i.tl.push(['run', cal?'Checking calendars and holding a block':'Writing a draft in Gmail','just now']);
+    i.acts=[['ol','Watch agent'],['ol','Stop']];
+    setTimeout(()=>{ i.tl.pop(); i.tl.push(['ok', cal?'Put the block in your work calendar':'Wrote a draft in Gmail', now(), [cal?'cal':'mail', cal?'<b>'+esc(i.title)+'</b><br>Invite held back':'<b>'+esc(i.title)+'</b><br>In your voice · not sent']]); i.tl.push(['need','Waiting for you', now()]);
+      i.state='draft'; i.outcome=[cal?'cal':'mail', cal?'Blocked in your calendar, invite not sent':'Draft in Gmail']; i.acts=[['btn',cal?'Send invite':'Open draft in Gmail'],['ol','File']]; render(); toast('Draft ready', i.title); }, 3500);
+  } else if (/\?$|zoek uit|uitzoeken/.test(s)) {
+    Object.assign(i,{ area:'Northwind', guess:true, type:'Task', level:'Ask', state:'ask', outcome:['q','What should the outcome be: a note or a decision?'] });
+    i.tl.push(['ok','Classified as task · Northwind (a guess) · ask', now()]); i.tl.push(['need','Asked you a question', now(), ['q','<b>What should the outcome be: a note with options, or a decision for you to make?</b>']]);
+    i.acts=[]; toast('A question for you', i.title);
+  } else {
+    Object.assign(i,{ area:'AI', guess:true, type:'Idea', level:'Keep', state:'kept' });
+    i.tl.push(['ok','Classified as idea · AI (a guess) · keep', now()]); i.acts=[['ol','Change area'],['ol','Make it a task'],['btn','File']];
+  }
+}
+
+let toastTimer;
+function toast(t,b){ toastT.textContent=t; toastB.textContent=b; const el=document.getElementById('toast'); el.classList.remove('open'); void el.offsetWidth; el.classList.add('open'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('open'),4500); }
+document.getElementById('toast').onclick = () => { const n=items.find(i=>i.title===toastB.textContent); if(n){view=n.id; render();} document.getElementById('toast').classList.remove('open'); };
+
+tTheme.onclick = () => { const d=document.body.dataset.theme==='dark'; document.body.dataset.theme=d?'light':'dark'; tTheme.textContent=d?'Dark':'Light'; };
+tReset.onclick = () => { items=seed(); view=null; filter='all'; folds={}; newest=null; render(); };
+
+setInterval(()=>{ if (items.some(i=>i.state==='working')) render(); }, 5e3);
+render();
+</script>
+</body>
+</html>
