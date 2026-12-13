@@ -23,7 +23,7 @@ export const spinner = (t, size = 12) => svg(SPIN).size(size).flex_none().text_c
 // A status chip. `compact` drops the label where a row is narrow.
 //   blocked: a filled chip, the only status that asks for attention
 //   working: spinner plus elapsed time, no fill
-//   done:    check plus "Done", no fill
+//   done:    a filled dot (unread news), the partner of idle's hollow ring; plus "Done" when not compact
 //   idle:    a hollow ring (an agent is there, waiting for you to type)
 export function statusChip(t, status, { since = null, compact = false } = {}) {
   const base = () => h_flex().flex_none().items_center().gap(4).h(20).text_size(11).font_medium();
@@ -33,11 +33,17 @@ export function statusChip(t, status, { since = null, compact = false } = {}) {
     const time = elapsed(since);
     return base().text_color(t.working).child(spinner(t)).when(!compact, (e) => e.child(time || "Working"));
   }
-  if (status === "done") return base().text_color(t.done)
-    .child(svg(CHECK).size(13).flex_none().text_color(t.done)).when(!compact, (e) => e.child("Done"));
+  if (status === "done") return base().gap(2).text_color(t.done)
+    .child(h_flex().w(14).h(20).flex_none().items_center().justify_center().child(div().size(7).rounded_full().bg(t.done)))
+    .when(!compact, (e) => e.child("Done"));
   if (status === "idle") return h_flex().flex_none().w(14).h(20).items_center().justify_center()
     .child(div().size(7).rounded_full().border(1.5).border_color(t.idle ?? t.dim));
   return div().flex_none();
+}
+
+// Unread finishes on a row that stands for several agents (a space): the same filled dot, no number.
+export function doneBadge(t, count) {
+  return count ? statusChip(t, "done", { compact: true }) : div().flex_none();
 }
 
 // Row treatments shared by lists: selected (keyboard or active) and blocked.
