@@ -22,7 +22,6 @@ export class ProfileOverlay extends View {
     this.confirmDelete = false;
     this.section = this.p.section ?? "general";
     this.availableAgents = this.p.agentOptions ?? [];
-    if (this.p.profileView === "space-boards") this.loadSpaceSources();
     const list = profiles();
     this.pickerIndex = Math.max(0, list.findIndex(x => x.id === activeProfile()));
     this.scroll = ScrollHandle.new();
@@ -98,58 +97,6 @@ export class ProfileOverlay extends View {
     if (!state) return div().id(id).text_color(t.blocked).child("Input unavailable");
     return Input.new(state).id(id).h(32).w_full().px(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground);
   }
-  loadSpaceSources() {
-    this.clearStates();
-    const own = (shared("boards.space-sources") ?? {})[this.p.space];
-    const source = own ?? {};
-    this.customSources = Boolean(own);
-    for (const [key, value] of Object.entries({ gh: source.gh?.join(", "), jiraSite: source.jiraSite, jira: source.jira?.join(", ") })) {
-      this.states[key] = InputState.new({ value: value ?? "", placeholder: { gh: "owner, organization", jiraSite: "company.atlassian.net", jira: "PROJECT, PROJECT2" }[key] });
-    }
-  }
-  saveSpaceSources() {
-    if (!spaces().some(s => s.id === this.p.space)) { this.error = "This space is no longer available."; return false; }
-    const all = { ...(shared("boards.space-sources") ?? {}) };
-    if (this.customSources) {
-      const split = key => [...new Set(this.states[key].value().split(",").map(s => s.trim()).filter(Boolean))];
-      const gh = split("gh"), jira = split("jira").map(s => s.toUpperCase());
-      const jiraSite = this.states.jiraSite.value().trim().replace(/^https:\/\//i, "").replace(/\/$/, "").toLowerCase();
-      if (gh.some(s => !/^[a-z\d][a-z\d-]{0,38}$/i.test(s))) { this.error = "Use GitHub account or organization names, separated by commas."; return false; }
-      if (jiraSite && !/^[a-z0-9][a-z0-9-]*\.atlassian\.net$/.test(jiraSite)) { this.error = "Use an atlassian.net site without a path."; return false; }
-      if (jira.some(s => !/^[A-Z][A-Z0-9_]{0,30}$/.test(s))) { this.error = "Use Jira project keys, separated by commas."; return false; }
-      all[this.p.space] = { gh, jiraSite, jira };
-    } else delete all[this.p.space];
-    setShared("boards.space-sources", all);
-    return true;
-  }
-  renderSpaceBoards(t, close) {
-    const space = spaces().find(s => s.id === this.p.space);
-    return v_flex().id("space-boards-settings").size_full().min_w(0).gap(10).p(16).rounded(12).bg(t.popover).text_color(t.foreground)
-      .track_focus(this.handle).on_key_down(e => { if (e.key === "escape") close(); }).children([
-        div().text_size(15).font_semibold().child("Space Boards"),
-        div().truncate().text_size(12).text_color(t.muted).child(space?.name ?? "Space unavailable"),
-        v_flex().flex_1().min_h(0).gap(8).overflow_y_scrollbar().children(space ? [
-          this.button("space-boards-source", this.customSources ? "Use automatic sources instead" : "Customize for this space", () => { this.customSources = !this.customSources; this.error = ""; }, t),
-          ...(this.customSources ? [label(t,"GitHub owners (comma separated)"), this.field("gh",t), label(t,"Jira site"), this.field("jiraSite",t), label(t,"Jira project keys (comma separated)"), this.field("jira",t), label(t,"Leave owners empty to use this space’s GitHub remote. Leave Jira projects empty to turn off Jira for this space.")]
-            : [label(t,"This space shows pull requests from its GitHub remote and its linked Jira project, if any.")]),
-        ] : []),
-        ...(this.error ? [div().text_color(t.blocked).text_size(12).child(this.error)] : []),
-        h_flex().justify_end().gap(8).children([this.button("space-boards-cancel","Cancel",close,t), this.button("space-boards-save","Save",()=>{ if (this.saveSpaceSources()) close(); },t)])
-      ]);
-  }
-  renderSpaceTheme(t, close) {
-    const space = spaces().find(s => s.id === this.p.space);
-    const owner = space ? profileOf(space) : null, profile = profiles().find(p => p.id === owner);
-    const pt = profileTheme(owner), inherited = { light: pt.light ?? DEFAULT_THEME.light, dark: pt.dark ?? DEFAULT_THEME.dark };
-    return v_flex().id("space-theme-settings").size_full().min_w(0).gap(10).p(16).rounded(12).shadow_lg().bg(t.popover).border(1).border_color(t.border).text_color(t.foreground)
-      .track_focus(this.handle).on_key_down(e => { if (e.key === "escape" || e.key === "enter") close(); }).children([
-        div().text_size(15).font_semibold().child("Space theme"),
-        div().truncate().text_size(12).text_color(t.muted).child(space ? `${space.name} · otherwise follows ${profile?.name ?? "its profile"}` : "Space unavailable"),
-        v_flex().flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).overflow_y_scrollbar().children(space
-          ? [themePicker(t, "space-theme", spaceTheme(space.id), inherited, "Profile theme", (slot, name) => setSpaceTheme(space.id, slot, name))] : []),
-        h_flex().justify_end().child(this.button("space-theme-done", "Done", close, t)),
-      ]);
-  }
   button(id, text, action, t, danger = false) {
     return h_flex().id(id).h(30).px(8).items_center().justify_center().rounded(6).border(1)
       .border_color(danger ? t.blocked : t.input).text_color(danger ? t.blocked : t.foreground)
@@ -222,7 +169,6 @@ export class ProfileOverlay extends View {
             .child(div().flex_1().min_w(0).truncate().child(a.name))
         )));
     }
-    if (mode === "space-boards") return this.renderSpaceBoards(t, close);
     if (mode === "space-theme") return shadowRoom(this.renderSpaceTheme(t, close));
     if (mode === "settings" && this.p.moveSpace) return this.renderMove(t, list, close);
     if (!selected) return div().id("daily-profile-empty").p(16).text_color(t.muted).child("No profiles");
@@ -299,7 +245,7 @@ export class ProfileOverlay extends View {
           div().truncate().text_size(11).text_color(t.muted).child(assignment.reason === "rule" ? `Rule: ${assignment.rule}` : assignment.reason === "manual" ? "Manual assignment" : "Default assignment")
         ]),
         this.button(`profile-space-boards-${safeId(s.id)}`, "Boards…", () => {
-          openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 460, height: 400, props: { profileView: "space-boards", space: s.id } });
+          openOverlay({ mod: "daily-boards", kind: "dialog", frame: "none", width: 500, height: 580, props: { view: "sources", space: s.id } });
         }, t).flex_none(),
         ...(destinations.length ? [this.button(`profile-space-move-${safeId(s.id)}`, "Move…", () => {
           openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 420, height: 420, props: { profileView: "settings", profile: selected.id, moveSpace: s.id } });

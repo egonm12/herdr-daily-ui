@@ -6,6 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { rememberRepos, inProfile, profiles } from "./profile.js";
+import { menuHeight, spaceGit } from "./menus.js";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -351,10 +352,16 @@ export class SpaceList {
     });
   }
 
-  menu(w, g) {
-    // Fit the popup to its rows (31px each, 5px padding, 9px separator): Rename, Color, Boards, Move, Close, plus worktree rows.
-    const rows = 5 + (g ? 2 : 0) + (g?.linked ? 1 : 0) + (profiles().length > 1 ? 0 : -1);
-    openOverlay({ mod: "daily-side", kind: "popup", width: 216, height: rows * 31 + 10 + 9, props: { menu: "space", space: w.id } });
+  menu(w, g, cx) {
+    // Fit the popup to the menu's own item list, so new options always fit.
+    // The git state is settled before opening (cached, else asked now), so the menu never changes size afterwards.
+    const open = (git) => {
+      const props = { menu: "space", space: w.id, git };
+      openOverlay({ mod: "daily-side", kind: "popup", width: 216, height: menuHeight(props, git), props });
+    };
+    if (g) open(g.linked ? "linked" : "main");
+    else if (cx) cx.spawn(async () => open(await spaceGit(w.id)));
+    else open(null);
   }
 
   orderingDue(now, ms) {
@@ -594,7 +601,7 @@ export class SpaceList {
         } else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
-      .on_mouse_down("right", () => this.menu(w, g))
+      .on_mouse_down("right", (_e, cx) => this.menu(w, g, cx))
       .child(
         h_flex()
           .gap(8)
@@ -621,7 +628,7 @@ export class SpaceList {
       .when(w.active, (el) => el.bg(accentWash(t, "24")).border(1).border_color(accentWash(t, "66")))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .on_mouse_down("right", () => this.menu(w, g))
+      .on_mouse_down("right", (_e, cx) => this.menu(w, g, cx))
       .tooltip(w.name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)

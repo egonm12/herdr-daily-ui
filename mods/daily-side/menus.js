@@ -1,9 +1,30 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, layout, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
-import { findNode } from "./sidebar.js";
+import { PANELS, findNode, panelOpen, togglePanel } from "./sidebar.js";
+import { rememberTab } from "./reopen.js";
 import { activeProfile, addProfile, profiles, reorderProfile, setProfile } from "./profile.js";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { groupState, hasPinnedGroups, openGroupPicker, openGroupRename, relay, updateGroups, dissolve } from "./groups.js";
+
+// Closing a space's last tab would close the space. Open a fresh tab first, in the same
+// folder, so the space stays: these are the commands that close a tab that way.
+export function closeTabCommands(id) {
+  const space = spaces().find(s => s.tabs.some(tab => tab.id === id));
+  const close = { name: "tab.close", args: { id, confirmed: true } };
+  if (!space || space.tabs.length > 1) return [close];
+  const cwd = panes().find(p => p.tab === id && p.focused && p.cwd)?.cwd ?? panes().find(p => p.tab === id && p.cwd)?.cwd;
+  return [{ name: "tab.new", args: { space: space.id, ...(cwd ? { folder: cwd } : {}) } }, close];
+}
+const runAll = commands => commands.forEach(c => run(c.name, c.args));
+
+// The same for a pane: the last pane of the last tab closes the tab, and with it the space.
+export function closePane(pane) {
+  const p = panes().find(x => x.pane === pane) ?? panes().find(x => x.focused);
+  if (!p) return;
+  if (panes().filter(x => x.tab === p.tab).length > 1) { run("pane.close", { pane: p.pane }); return; }
+  confirmTabClose(p.tab, p.title);
+}
 
 export function confirmTabClose(id, title) {
   const space = spaces().find(s => s.tabs.some(tab => tab.id === id));
@@ -13,12 +34,13 @@ export function confirmTabClose(id, title) {
   const own = panes().filter(p => p.tab === id && p.terminal);
   const addresses = new Set(own.map(p => p.terminal));
   const busy = own.some(p => !p.program?.shell) || terminals().some(x => x.parent && addresses.has(x.parent));
-  if (!busy) { run("tab.close", { id, confirmed: true }); return; }
+  const commands = closeTabCommands(id);
+  if (!busy) { rememberTab(id).finally(() => runAll(commands)); return; }
   const label = title || (tab.named ? tab.name : `Tab ${tab.name}`);
   const detail = `Closing “${label}” ends any terminals and agents in this tab.`
-    + (space.tabs.length === 1 ? " This also closes the space." : "");
-  openOverlay({ mod: "daily-confirm", kind: "dialog", frame: "none", width: 444, height: 240,
-    props: { title: "Close tab?", detail, command: { name: "tab.close", args: { id, confirmed: true } } } });
+    + (space.tabs.length === 1 ? " A new tab opens so the space stays." : "");
+  rememberTab(id).finally(() => openOverlay({ mod: "daily-confirm", kind: "dialog", frame: "none", width: 444, height: 240,
+    props: { title: "Close tab?", detail, command: commands.at(-1), commands } }));
 }
 
 export function formatShortcut(keys, mac) {
@@ -72,6 +94,32 @@ export function icon(name, size) {
   return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 }
 
+// The popup height for a menu, measured from the same item list the menu draws:
+// 31px rows, 9px per separator, 5px padding top and bottom. `git` is "main", "linked" or null.
+// Whether a space's folder is a git checkout: "main", "linked" (a worktree) or null.
+export async function spaceGit(id) {
+  const space = spaces().find(s => s.id === id);
+  const cwd = space && place(space, panes());
+  if (!cwd) return null;
+  try {
+    const on = space.machine;
+    const [top, common] = await Promise.all([
+      exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
+      exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
+    ]);
+    if (top.code !== 0 || common.code !== 0) return null;
+    return common.stdout.replace(/\n$/, "") === `${top.stdout.replace(/\n$/, "")}/.git` ? "main" : "linked";
+  } catch { return null; }
+}
+
+export function menuHeight(options, git = null) {
+  const stub = Object.assign(Object.create(SidebarMenu.prototype), { options, git, colors: false });
+  const items = options.menu === "space" ? stub.spaceItems() : options.menu === "profile" ? stub.profileItems()
+    : options.menu === "tab" ? stub.tabItems() : options.menu === "group" ? stub.groupItems() : options.menu === "more" ? stub.moreItems()
+    : options.menu === "agent" ? stub.agentItems() : [];
+  return items.reduce((h, item) => h + 31 + (item.separated ? 9 : 0), 10);
+}
+
 export class SidebarMenu {
   constructor(options, cx) {
     this.options = options;
@@ -79,7 +127,7 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
-    if (options.menu === "tab" || options.menu === "more" || options.menu === "profile") return;
+    if (options.menu === "tab" || options.menu === "group" || options.menu === "more" || options.menu === "profile" || options.menu === "agent") return;
     if (options.menu !== "space") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
@@ -87,22 +135,8 @@ export class SidebarMenu {
       });
       return;
     }
-    const space = spaces().find(s => s.id === options.space);
-    const cwd = space && place(space, panes());
-    if (!cwd) return;
-    cx.spawn(async cx => {
-      try {
-        const on = space.machine;
-        const [top, common] = await Promise.all([
-          exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-          exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
-        ]);
-        if (top.code === 0 && common.code === 0) {
-          this.git = common.stdout.replace(/\n$/, "") === `${top.stdout.replace(/\n$/, "")}/.git` ? "main" : "linked";
-          cx.notify();
-        }
-      } catch {}
-    });
+    // The opener sized the popup for this git state, so the rows never change after it opens.
+    this.git = options.git ?? null;
   }
 
   machines() {
@@ -157,10 +191,28 @@ export class SidebarMenu {
       } },
       { label: "Boards settings…", icon: "layers", action: () => {
         closeOverlay(props().overlay);
-        openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 460, height: 400, props: { profileView: "space-boards", space: id } });
+        openOverlay({ mod: "daily-boards", kind: "dialog", frame: "none", width: 500, height: 580, props: { view: "sources", space: id } });
       } },
       ...(profiles().length > 1 ? [{ label: "Move to profile…", icon: "layers", action: () => this.openProfiles({moveSpace: id}) }] : []),
-      { ...command("Close", "x", "space.close"), separated: true },
+      { ...command("Close", "x", "space.close"), separated: true, ...(hasPinnedGroups(id) ? { action: () => {
+        closeOverlay(props().overlay);
+        openOverlay({ mod: "daily-confirm", kind: "dialog", frame: "none", width: 444, height: 240,
+          props: { title: "Close space?", detail: "Closing it ends every terminal and agent in it. This space has pinned groups; they'll be removed.",
+            command: { name: "space.close", args: { id, confirmed: true } } } });
+      } } : {}) },
+    ];
+  }
+
+  // An agent tile's menu in the Agents section. Closing asks first: it ends the agent.
+  agentItems() {
+    const { terminal, pinned, title } = this.options;
+    const done = (fn) => () => { closeOverlay(props().overlay); fn(); };
+    return [
+      { label: "Go to agent", icon: "chevron-right", action: done(() => run("agent.focus", { terminal })) },
+      { label: pinned ? "Unpin" : "Pin to top", icon: pinned ? "pin-off" : "pin", action: done(() => run("terminal.pin", { terminal, pinned: !pinned })) },
+      { label: "Close agent…", icon: "x", separated: true, action: done(() => openOverlay({ mod: "daily-confirm", kind: "dialog", frame: "none", width: 444, height: 240,
+        props: { title: `Close ${title ?? "agent"}?`, detail: "This ends the agent and any helpers it started. Its pane closes.",
+          command: { name: "terminal.kill", args: { terminal } } } })) },
     ];
   }
 
@@ -168,6 +220,7 @@ export class SidebarMenu {
   tabItems() {
     const { tab: id } = this.options;
     const pinned = (shared("tabs.pinned") ?? []).includes(id);
+    const space = spaces().find(s => s.tabs.some(t => t.id === id))?.id, grouped = space && Boolean(groupState(space).members[id]);
     const done = (fn) => () => { closeOverlay(props().overlay); fn(); };
     return [
       { label: pinned ? "Unpin" : "Pin", icon: pinned ? "pin-off" : "pin", action: done(() => {
@@ -175,7 +228,29 @@ export class SidebarMenu {
         setShared("tabs.pinned", pinned ? now : [...now, id]);
       }) },
       { label: "Rename", icon: "square-pen", action: done(() => run("tab.rename", { id })) },
+      ...(space ? [
+        { label: "Move to group…", icon: "layers", separated: true, action: done(() => openGroupPicker(space, id, this.options.title ?? "Tab")) },
+        ...(grouped ? [{ label: "Remove from group", icon: "minus", action: done(() => updateGroups(space, s => { delete s.members[id]; return dissolve(s); }, "Removed from group")) }] : []),
+      ] : []),
       { label: "Close", icon: "x", separated: true, action: done(() => confirmTabClose(id)) },
+    ];
+  }
+
+  // A group heading's menu. The opener passes what it knows: { space, key, kind, label, pinned, folded, count, missing }.
+  groupItems() {
+    const o = this.options, done = (fn) => () => { closeOverlay(props().overlay); fn(); };
+    if (o.missing) return [
+      ...(o.branchGone ? [] : [{ label: "Recreate worktree", icon: "git-branch", action: done(() => relay("recreate", { space: o.space, key: o.key })) }]),
+      { label: "Unpin and remove", icon: "pin-off", action: done(() => relay("pin", { space: o.space, key: o.key, pinned: false })) },
+    ];
+    return [
+      { label: o.pinned ? "Unpin group" : "Pin group", icon: o.pinned ? "pin-off" : "pin", action: done(() => relay("pin", { space: o.space, key: o.key, pinned: !o.pinned })) },
+      ...(o.count ? [{ label: o.folded ? "Expand" : "Collapse", icon: o.folded ? "chevron-down" : "chevron-right", action: done(() => relay("fold", { space: o.space, key: o.key })) }] : []),
+      { label: "New tab in group", icon: "plus", action: done(() => relay("new-in", { space: o.space, key: o.key })) },
+      ...(o.kind === "user" ? [
+        { label: "Rename", icon: "square-pen", separated: true, action: done(() => openGroupRename(o.space, o.key.slice(2), o.label)) },
+        { label: "Ungroup", icon: "x", action: done(() => updateGroups(o.space, s => { const g = o.key.slice(2); for (const [tab, id] of Object.entries(s.members)) if (id === g) delete s.members[tab]; delete s.groups[g]; return s; }, `Ungrouped “${o.label}”`)) },
+      ] : []),
     ];
   }
 
@@ -197,9 +272,11 @@ export class SidebarMenu {
   moreItems() {
     const panel = findNode(layout(), "skillshare-panel");
     const done = (action) => () => { closeOverlay(props().overlay); action(); };
+    const extra = PANELS.filter(p => (this.options.panels ?? []).includes(p.id));
     return [
+      ...extra.map(p => ({ label: `${p.label}  ${p.key}`, icon: p.glyph, checked: panelOpen(p.id), action: done(() => togglePanel(p.id)) })),
       ...(panel ? [{ label: "Skillshare", icon: "skillshare", checked: !panel.hidden, action: done(() => run("layout.toggle", { id: "skillshare-panel" })) }] : []),
-      { label: "Profiles…", icon: "layers", action: () => this.openProfiles() },
+      { label: "Profiles…", icon: "layers", separated: extra.length > 0 || Boolean(panel), action: () => this.openProfiles() },
       { label: "Command palette  ⇧⌘P", icon: "search", action: done(() => run("app.palette")) },
       { label: "Keyboard shortcuts  ⌘/", icon: "square", action: done(() => run("app.help")) },
       { label: "Settings", icon: "settings", action: done(() => run("app.settings")) },
@@ -213,7 +290,7 @@ export class SidebarMenu {
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "tab" ? this.tabItems() : this.options.menu === "more" ? this.moreItems() : this.options.menu === "profile" ? this.profileItems() : this.machines();
+    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "tab" ? this.tabItems() : this.options.menu === "group" ? this.groupItems() : this.options.menu === "more" ? this.moreItems() : this.options.menu === "profile" ? this.profileItems() : this.options.menu === "agent" ? this.agentItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(13)
       // The popup is sized to its rows; the color swatches scroll instead of spilling over the border.
