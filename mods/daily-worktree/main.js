@@ -194,6 +194,18 @@ export default class Worktree extends View {
         if (repo && !this.opening && props().action !== "remove") {
           const branches = await git(repo.top, ["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", "refs/heads"], this.on);
           this.branches = branches.ok ? branches.out.split("\n").filter(Boolean) : [];
+          // Fetch in the background, then add remote-only branches to the list.
+          cx.spawn(async (cx) => {
+            this.fetching = true;
+            cx.notify();
+            await git(repo.top, ["fetch", "--all", "--prune", "--quiet"], this.on, 60_000).catch(() => {});
+            const r = await git(repo.top, ["for-each-ref", "--format=%(refname:lstrip=3)", "--sort=-committerdate", "refs/remotes"], this.on);
+            const local = new Set(this.branches);
+            const remote = r.ok ? r.out.split("\n").filter((b) => b && b !== "HEAD" && !local.has(b)) : [];
+            this.branches = [...this.branches, ...new Set(remote)];
+            this.fetching = false;
+            cx.notify();
+          });
         }
         this.repo = repo;
         cx.notify();
@@ -241,14 +253,23 @@ export default class Worktree extends View {
     this.progress = "Checking whether the branch exists…";
     cx.notify();
     const exists = (await git(this.repo.main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], this.on)).ok;
-    const base = this.base.trim() || "HEAD";
+    // A branch only on a remote: check it out tracking that remote branch.
+    let tracking = null;
     if (!exists) {
+      const r = await git(this.repo.main, ["for-each-ref", "--format=%(refname:short)", `refs/remotes/*/${branch}`], this.on);
+      const refs = r.ok ? r.out.split("\n").filter(Boolean) : [];
+      tracking = refs.find((x) => x.startsWith("origin/")) ?? refs[0] ?? null;
+    }
+    const base = this.base.trim() || "HEAD";
+    if (!exists && !tracking) {
       this.progress = "Checking the starting point…";
       cx.notify();
       const valid = await git(this.repo.top, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`], this.on);
       if (!valid.ok) return `Starting point not found: ${base}. Enter a branch, tag or commit that exists locally.`;
     }
-    const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, base];
+    const add = exists ? ["worktree", "add", path, branch]
+      : tracking ? ["worktree", "add", "--track", "-b", branch, path, tracking]
+      : ["worktree", "add", "-b", branch, path, base];
     this.progress = exists ? "Checking out the existing branch…" : "Creating the branch and checking out files…";
     cx.notify();
     const r = await git(this.repo.top, add, this.on, 600_000);
@@ -462,7 +483,7 @@ export default class Worktree extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { state.set_value(name); if (kind === "base") this.base = name; else this.text = name; this.error = ""; this.picker = null; cx.notify(); })
             .child(div().flex_1().min_w(0).truncate().child(name))))
-          .when(!matches.length, list => list.child(div().px(10).py(8).text_size(11).text_color(t.muted).child(kind === "branch" ? "No matching local branches. Type a name to create one." : "No matching local branches. You can type a tag or commit.")))));
+          .when(!matches.length, list => list.child(div().px(10).py(8).text_size(11).text_color(t.muted).child(kind === "branch" ? (this.fetching ? "Fetching remote branches… " : "No matching branches. ") + "Type a name to create one." : "No matching local branches. You can type a tag or commit.")))));
     };
     return div().size_full().p(32).child(v_flex().id("worktree").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().p(20).gap(12).bg(t.popover).text_size(13)

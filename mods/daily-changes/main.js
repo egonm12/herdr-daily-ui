@@ -320,7 +320,7 @@ export default class Changes extends View {
   }
 
   // Visible rows: a header per folder, then its files unless folded. Root files have no header.
-  listRows() {
+  listRows(includeFolded = true) {
     const groups = new Map();
     for (const f of this.files) {
       const dir = dirOf(f.path);
@@ -332,9 +332,12 @@ export default class Changes extends View {
       if (dir) {
         const folded = folds.has(dir);
         rows.push({ kind: "dir", dir, folded, count: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0) });
-        if (folded) continue;
+        // Keep file rows mounted while folded so their height and opacity can transition out.
       }
-      for (const file of files) rows.push({ kind: "file", file, indent: dir ? 20 : 0 });
+      for (const file of files) {
+        const folded = Boolean(dir && folds.has(dir));
+        if (includeFolded || !folded) rows.push({ kind: "file", file, dir, folded, indent: dir ? 20 : 0 });
+      }
     }
     return rows;
   }
@@ -349,8 +352,10 @@ export default class Changes extends View {
         .when(row.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${row.add}`)))
         .when(row.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${row.del}`)));
     }
-    const f = row.file, name = f.path.split("/").pop();
-    return h_flex().id(`change-${f.path}`).w_full().h(28).flex_none().pl(8 + row.indent).pr(8).gap(8).items_center().rounded(6).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
+    const f = row.file, name = f.path.split("/").pop(), visible = !row.folded;
+    return h_flex().id(`change-${f.path}`).w_full().h(visible ? 28 : 0).flex_none().overflow_hidden().opacity(visible ? 1 : 0)
+      .transition("height", { duration: 220, easing: "ease-out" }).transition("opacity", { duration: 220, easing: "ease-out" })
+      .pl(8 + row.indent).pr(8).gap(8).items_center().rounded(6).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { if (visible) this.pick(f.path, cx); })
       .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.ansi3).child(f.status))
       .child(div().flex_1().min_w(0).truncate().child(name))
       .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
@@ -385,7 +390,8 @@ export default class Changes extends View {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
-    const listRows = this.listRows(), virtual = listRows.length > 200;
+    const allListRows = this.listRows(), virtual = allListRows.length > 200;
+    const listRows = virtual ? this.listRows(false) : allListRows;
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)

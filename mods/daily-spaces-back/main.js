@@ -6,7 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, spaces, run, theme, shared, props, closeOverlay, nextCommand } from "herdr";
 import { activeProfile, profileOf } from "./profile.js";
 import { color, initials, markInk } from "./space-mark.js";
-import { rowLook, statusChip } from "./status.js";
+import { doneBadge, rowLook, statusChip } from "./status.js";
 
 const DELAY = 150;
 const MAX_ROWS = 8;
@@ -114,7 +114,8 @@ export default class SpaceSwitcher extends View {
 
   pill(t, it) {
     const st = it.space.status;
-    if (st === "blocked" || st === "done" || st === "working") return statusChip(t, st, { since: it.workingSince });
+    if (st === "done") return doneBadge(t, agents().filter(a => a.space === it.space.id && a.status === "done").length || 1);
+    if (st === "blocked" || st === "working") return statusChip(t, st, { since: it.workingSince });
     if (st === "idle" && it.changed) return div().flex_none().text_size(11).text_color(t.dim).child(`${age(Date.now() - it.changed)} ago`);
     return div().flex_none();
   }
