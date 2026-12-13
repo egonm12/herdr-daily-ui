@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""inbox: capture thoughts into the Obsidian inbox and let agents act on them.
+
+  inbox add [--space S] [--folder F] [--source X] -- <text>   write an item, start the classifier; prints its path
+  inbox do <file> -- <instruction>                            an instruction on one item; starts the inbox agent
+  inbox retry <file>                                          run the last step again
+  inbox stop|pause <file>                                     end the current run without undoing completed actions
+  inbox resume <file>                                         start a fresh run from the saved timeline
+  inbox delete <file>                                         move an item to the Inbox's hidden trash folder
+  inbox file <file>                                           a filing agent moves the item out of the inbox
+  inbox ls [--json]                                           the items in the inbox
+  inbox log <file> <verb> <text> [link]                       append a timeline line (for agents)
+  inbox set <file> key=value ...                              set frontmatter fields (for agents)
+  inbox path                                                  print the inbox folder
+
+Rules for agents live in the vault's AGENTS.md (section "Inbox"). Settings: ../local.json.
+"""
+import fcntl, hashlib, json, os, re, shlex, subprocess, sys, datetime, pathlib
+from contextlib import contextmanager
+from threading import Event, Thread
+from time import monotonic, sleep, time
+
+HERE = pathlib.Path(__file__).resolve().parent
+MOD = HERE.parent
+SELF = str(pathlib.Path(__file__).resolve())
+
+
+def config():
+    cfg = {"vault": str(pathlib.Path.home() / "stack/Vault"), "inbox": "00-Inbox", "autonomy": "draft",
+           "classify_model": "anthropic/claude-haiku-5-5", "act_model": "anthropic/claude-sonnet-5-5"}
+    try:
+        cfg.update(json.loads((MOD / "local.json").read_text()))
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+CFG = config()
+VAULT = pathlib.Path(os.path.expanduser(CFG["vault"]))
+INBOX = pathlib.Path(os.environ["INBOX_DIR"]) if os.environ.get("INBOX_DIR") else VAULT / CFG["inbox"]
+
+
+# ---------- the item file ----------
+
+FIELDS = ["created", "type", "kind", "status", "level", "title", "area", "confidence", "due",
+          "outcome", "context_space", "context_folder", "source", "agent", "tags"]
+
+
+def read(path):
+    text = pathlib.Path(path).read_text()
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    if not m:
+        return {}, text
+    fm = {}
+    for line in m.group(1).splitlines():
+        k, sep, v = line.partition(":")
+        if sep and not line.startswith(" "):
+            fm[k.strip()] = unquote(v.strip())
+    return fm, m.group(2)
+
+
+def unquote(v):
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v[1:-1]
+    return v
+
+
+def quote(v):
+    v = str(v)
+    if v == "" or v.startswith("[") and not v.startswith("[["):
+        return v
+    if re.search(r'[:#\[\]{}"\'|>&*!%@`,]|^\s|\s$', v):
+        return json.dumps(v, ensure_ascii=False)
+    return v
+
+
+def write(path, fm, body):
+    keys = [k for k in FIELDS if k in fm] + [k for k in fm if k not in FIELDS]
+    head = "\n".join(f"{k}: {quote(fm[k])}" for k in keys)
+    tmp = pathlib.Path(str(path) + ".tmp")
+    tmp.write_text(f"---\n{head}\n---\n{body}")
+    os.replace(tmp, path)
+
+
+def update(path, **fields):
+    fm, body = read(path)
+    fm.update({k: v for k, v in fields.items() if v is not None})
+    write(path, fm, body)
+
+
+def now():
+    return datetime.datetime.now().strftime("%H:%M")
+
+
+def log(path, verb, text, link=None):
+    fm, body = read(path)
+    text = " ".join(str(text).split()).replace(" · ", ", ")
+    line = f"- {now()} · {verb} · {text}" + (f" · {link}" if link else "")
+    if "## Timeline" not in body:
+        body = body.rstrip("\n") + "\n\n## Timeline\n"
+    body = body.rstrip("\n") + ("\n\n" if body.rstrip("\n").endswith("## Timeline") else "\n") + line + "\n"
+    write(path, fm, body)
+
+
+def slug(text, n=60):
+    first = text.strip().splitlines()[0] if text.strip() else "item"
+    s = re.sub(r'[\\/:*?"<>|#^\[\]]', "", first).strip()
+    s = re.sub(r"\s+", " ", s)
+    return (s[:n].rstrip() or "item")
+
+
+def unique(folder, name):
+    p = folder / f"{name}.md"
+    i = 2
+    while p.exists():
+        p = folder / f"{name} {i}.md"
+        i += 1
+    return p
+
+
+def resolve(arg):
+    p = pathlib.Path(os.path.expanduser(arg))
+    if not p.is_absolute() and not p.exists():
+        p = INBOX / arg
+    if not p.suffix:
+        p = p.with_suffix(".md")
+    if not p.exists():
+        sys.exit(f"inbox: no such item: {arg}")
+    return p
+
+
+# ---------- agents ----------
+
+def start(path, role, instruction=None):
+    """Run this script's `_run` in a herdr-core terminal so it outlives Herdr and can be watched."""
+    argv = [SELF, "_run", str(path), role] + ([instruction] if instruction else [])
+    cmd = ["run", "--json", "--bg", "--outlive-parent", "--cwd", str(VAULT), "--label", f"herdr.inbox={path.name}",
+           "--label", f"herdr.inbox.role={role}", "--"] + argv
+    try:
+        out = run_hc(cmd)
+        addr = out.get("address") or out.get("terminal") or out.get("id")
+        if not addr:
+            raise RuntimeError("hc did not return a terminal address")
+        if path.exists():
+            update(path, agent=addr)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        if path.exists():
+            fail(path, "Could not start the agent", str(exc))
+        raise SystemExit(f"Could not start the agent: {exc}")
+
+
+def run_hc(args):
+    out = subprocess.run(["hc", *args], capture_output=True, text=True, timeout=8)
+    if out.returncode:
+        raise RuntimeError((out.stderr or out.stdout).strip() or "hc command failed")
+    return json.loads(out.stdout)
+
+
+def item_agents(path):
+    data = run_hc(["ls", "--json", "--label", f"herdr.inbox={path.name}"])
+    return {entry["address"] for entry in data["terminals"] if entry.get("state") == "live"}
+
+
+def stop_agents(path):
+    agents = item_agents(path)
+    for address in agents:
+        try:
+            run_hc(["kill", "--json", address])
+        except RuntimeError:
+            if address in item_agents(path):
+                raise
+    if not agents:
+        return
+    deadline = monotonic() + 4
+    while item_agents(path):
+        if monotonic() >= deadline:
+            raise RuntimeError("The agent is still running. Try again before starting another run.")
+        sleep(0.1)
+
+
+@contextmanager
+def item_control(arg):
+    path = resolve(arg).resolve()
+    if path.parent != INBOX.resolve() or path.suffix != ".md":
+        raise SystemExit("Not an Inbox item")
+    locks = INBOX / ".controls"
+    locks.mkdir(exist_ok=True)
+    name = hashlib.sha256(os.fsencode(path)).hexdigest()
+    with (locks / name).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not path.is_file() or read(path)[0].get("type") != "inbox-item":
+            raise SystemExit("Not an Inbox item")
+        yield path
+
+
+PROMPTS = MOD / "prompts"
+
+
+def prompt(role, path, instruction=None):
+    p = (PROMPTS / f"{role}.md").read_text()
+    fm, _ = read(path)
+    level = fm.get("level", "")
+    autonomy = CFG.get("autonomy", "draft")
+    return (p.replace("{{file}}", str(path)).replace("{{inbox}}", SELF)
+             .replace("{{autonomy}}", autonomy).replace("{{instruction}}", instruction or "")
+             .replace("{{level}}", level).replace("{{vault}}", str(VAULT)))
+
+
+def run_model(role, path, model, instruction=None, may_send=False):
+    """Run the agent with pi-bolt in print mode. Sending is blocked by the gog/hey wrappers in bin/guard."""
+    if role == "classify":
+        cmd = ["pi-bolt", "-p", "--no-session", "--no-mcp", "-ne", "-ns", "--thinking", "off",
+               "--model", model, "--tools", "read,grep,find,bash"]
+    else:
+        # Google Workspace through its MCP (signed in), everything else through bash.
+        # Sending tools are removed unless the person allowed sending on this one item.
+        send = ["mcp__google_workspace__send_gmail_message", "mcp__google_workspace__send_message",
+                "mcp__google_workspace__manage_gmail_filter", "mcp__google_workspace__manage_calendar",
+                "mcp__google_workspace__manage_script_project"]
+        exclude = [] if may_send else send[:2]
+        exclude += send[2:] + ["mcp__atlassian__*", "mcp__slack__*", "mcp__solidcraft__*", "mcp__cra__*", "mcp__sonarqube__*", "subagents*"]
+        cmd = ["pi-bolt", "-p", "--no-session", "--model", model,
+               "--tools", "read,grep,find,bash,edit,write,tool_search,mcp__google_workspace__*",
+               "--exclude-tools", ",".join(exclude)]
+    cmd.extend(["--mode", "json", prompt(role, path, instruction)])
+    env = dict(os.environ, INBOX_ITEM=str(path), INBOX_MAY_SEND="1" if may_send else "0",
+               PATH=f"{HERE / 'guard'}:{os.environ.get('PATH', '')}")
+    print(f"Starting {role} with {model}. Waiting for Pi-Bolt…", flush=True)
+    with subprocess.Popen(cmd, cwd=str(VAULT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env) as proc:
+        finished = Event()
+        started = monotonic()
+
+        def heartbeat():
+            while not finished.wait(15):
+                seconds = int(monotonic() - started)
+                print(f"Pi-Bolt is still running ({seconds}s, {model}).", flush=True)
+
+        Thread(target=heartbeat, daemon=True).start()
+        try:
+            return read_model_output(proc)
+        finally:
+            finished.set()
+
+
+def read_model_output(proc):
+    last = error = ""
+    used_tools = False
+    for line in proc.stdout:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            print(line, end="", flush=True)
+            if provider_unavailable(line):
+                error = line.strip()
+            continue
+        kind = event.get("type", "")
+        if kind.startswith("tool_execution_"):
+            used_tools = True
+        if kind == "tool_execution_start":
+            print(f"  → {event.get('toolName') or 'Tool'}", flush=True)
+        if kind == "tool_execution_end":
+            status = "reported an error" if event.get("isError") else "finished"
+            print(f"  ✓ {event.get('toolName') or 'Tool'} {status}", flush=True)
+        if kind == "message_end":
+            message = event.get("message", {})
+            if message.get("role") != "assistant":
+                continue
+            if message.get("errorMessage"):
+                error = str(message["errorMessage"])
+            for block in message.get("content", []):
+                if block.get("type") == "toolCall":
+                    used_tools = True
+                elif block.get("type") == "text" and block.get("text", "").strip():
+                    last = block["text"].strip()
+                    print(last, flush=True)
+    proc.wait()
+    return proc.returncode or bool(error), error or last, not used_tools and provider_unavailable(error)
+
+
+def usage_limited(error):
+    return bool(re.search(r"usage limit|usage_limit|rate.limit|quota|too many requests|\b429\b", error, re.I))
+
+
+def provider_unavailable(error):
+    return usage_limited(error) or bool(re.search(
+        r"no models? (?:matching|found)|model .+ not found|unknown model|model_not_found",
+        error, re.I,
+    ))
+
+
+def cooldown_file(model):
+    provider, sep, _ = model.partition("/")
+    if not sep or not re.fullmatch(r"[a-zA-Z0-9_-]+", provider):
+        return None
+    return MOD.parent.parent / "data" / "daily-inbox-cooldowns" / provider
+
+
+def provider_is_cooling(model):
+    marker = cooldown_file(model)
+    if marker is not None:
+        try:
+            return time() - marker.stat().st_mtime < 30 * 60
+        except OSError:
+            pass
+    return False
+
+
+def cool_provider(model):
+    marker = cooldown_file(model)
+    if marker is not None:
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        except OSError as exc:
+            print(f"Could not save provider cooldown: {exc}", flush=True)
+
+
+def run_with_fallback(role, path, model, instruction=None, may_send=False):
+    luna = "openai-codex/gpt-6-luna"
+    sol = "openai-codex/gpt-6.2-sol"
+    terra = "openai-codex/gpt-6.1-terra"
+    defaults = [luna, sol, terra] if role == "classify" else [sol, terra, luna]
+    models = list(dict.fromkeys([model, *CFG.get(f"{role}_fallback_models", defaults)]))
+    available = [candidate for candidate in models if not provider_is_cooling(candidate)]
+    if not available:
+        return 1, "All configured providers are in a usage-limit cooldown. Try again later."
+    if available[0] != models[0]:
+        print(f"Skipping {models[0]} during provider cooldown; starting with {available[0]}", flush=True)
+    while available:
+        candidate = available.pop(0)
+        code, last, can_retry = run_model(role, path, candidate, instruction, may_send)
+        if code and usage_limited(last):
+            cool_provider(candidate)
+            available = [model for model in available if not provider_is_cooling(model)]
+        # Do not replay a run after tools may have changed external state.
+        if not can_retry or not available:
+            return code, last
+        progress = f"{candidate} unavailable; switching to {available[0]}"
+        print(progress, flush=True)
+        log(path, "working", progress)
+
+
+def show(line):
+    """Print the agent's stream readably for someone watching the terminal; return its final text."""
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        if "Permission allow rule" not in line:
+            print(line, end="")
+        return line.strip() or None
+    if ev.get("type") == "assistant":
+        for c in ev.get("message", {}).get("content", []):
+            if c.get("type") == "text" and c["text"].strip():
+                print("\n" + c["text"].strip())
+            elif c.get("type") == "tool_use":
+                inp = c.get("input", {})
+                arg = inp.get("command") or inp.get("file_path") or inp.get("pattern") or ""
+                print(f"  · {c['name']} {str(arg)[:160]}")
+        sys.stdout.flush()
+    elif ev.get("type") == "result":
+        if ev.get("is_error"):
+            return "ERROR: " + str(ev.get("result", ""))
+        return str(ev.get("result", ""))
+    return None
+
+
+def run_role(path, role, instruction=None):
+    fm, _ = read(path)
+    try:
+        if role == "classify":
+            update(path, status="classifying", outcome="Sorting it out")
+            code, last = run_with_fallback("classify", path, CFG["classify_model"])
+            fm, _ = read(path)
+            if code != 0 or fm.get("status") in ("classifying", "unclassified"):
+                return fail(path, "The classifier stopped without sorting the item", last)
+            level = fm.get("level")
+            if level in ("do", "draft"):
+                return run_role(path, "act")
+            return
+        if role in ("act", "instruct"):
+            update(path, status="working", outcome=fm.get("outcome") or "Working on it")
+            may_send = role == "instruct" and bool(re.fullmatch(
+                r"(?:verstuur (?:hem|het)(?: maar)?|send it)[.!]?", (instruction or "").strip(), re.I,
+            ))
+            code, last = run_with_fallback("act", path, CFG["act_model"], instruction, may_send=may_send)
+            fm, _ = read(path)
+            if code != 0 or fm.get("status") == "working":
+                return fail(path, "The agent stopped before it reported a result", last)
+            return
+        if role == "file":
+            code, last = run_with_fallback("file", path, CFG["act_model"])
+            if code != 0 and path.exists():
+                return fail(path, "Filing failed", last)
+    except Exception as e:  # never lose the item: report the error in it
+        if path.exists():
+            fail(path, f"{type(e).__name__}", str(e))
+
+
+def fail(path, what, detail=""):
+    detail = (detail or "").strip().splitlines()[-1:] or [""]
+    update(path, status="failed", outcome=what)
+    log(path, "failed", f"{what}. {detail[0][:300]}".strip())
+
+
+# ---------- commands ----------
+
+def cmd_add(args):
+    space = folder = None
+    source = "cli"
+    text = []
+    it = iter(args)
+    for a in it:
+        if a == "--space": space = next(it, None)
+        elif a == "--folder": folder = next(it, None)
+        elif a == "--source": source = next(it, "cli")
+        elif a == "--": text += list(it)
+        else: text.append(a)
+    body = " ".join(text).strip() if len(text) != 1 else text[0].strip()
+    if not body and not sys.stdin.isatty():
+        body = sys.stdin.read().strip()
+    if not body:
+        sys.exit("inbox add: nothing to capture")
+    INBOX.mkdir(parents=True, exist_ok=True)
+    path = unique(INBOX, slug(body))
+    fm = {"created": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M"), "type": "inbox-item",
+          "status": "unclassified", "context_space": space or "", "context_folder": folder or "",
+          "source": source, "tags": "[inbox]"}
+    write(path, fm, f"\n{body}\n\n## Timeline\n\n")
+    log(path, "captured", f"from {space}" if space else f"via {source}")
+    print(path)
+    sys.stdout.flush()
+    with item_control(path) as path:
+        start(path, "classify")
+
+
+def cmd_do(args):
+    if "--" in args:
+        i = args.index("--"); file, instr = args[:i], " ".join(args[i + 1:])
+    else:
+        file, instr = args[:1], " ".join(args[1:])
+    if not file or not instr.strip():
+        sys.exit("usage: inbox do <file> -- <instruction>")
+    with item_control(file[0]) as path:
+        stop_agents(path)
+        log(path, "instruction", instr.strip())
+        update(path, status="working", outcome="Working on your instruction")
+        start(path, "instruct", instr.strip())
+        print(path)
+
+
+def cmd_retry(args):
+    with item_control(args[0]) as path:
+        stop_agents(path)
+        fm, _ = read(path)
+        log(path, "working", "trying again")
+        role = "act" if fm.get("level") in ("do", "draft") else "classify"
+        update(path, status="working" if role == "act" else "classifying", outcome="Trying again")
+        start(path, role)
+        print(path)
+
+
+def cmd_file(args):
+    with item_control(args[0]) as path:
+        stop_agents(path)
+        log(path, "working", "filing it out of the Inbox")
+        update(path, status="working", outcome="Filing")
+        start(path, "file")
+        print(path)
+
+
+def cmd_control(command, args):
+    with item_control(args[0]) as path:
+        if command == "resume":
+            fm, _ = read(path)
+            if fm.get("status") != "paused":
+                raise SystemExit("This item is not paused")
+            stop_agents(path)
+            log(path, "resumed", "Requested a fresh run from the saved timeline")
+            role = "instruct" if fm.get("level") else "classify"
+            update(path, status="working" if role == "instruct" else "classifying", outcome="Resuming")
+            start(path, role, "Continue from the saved timeline and latest instruction. Check for completed work before taking action; do not repeat it or send anything." if role == "instruct" else None)
+        else:
+            stop_agents(path)
+            if command == "delete":
+                trash = INBOX / ".trash"
+                trash.mkdir(exist_ok=True)
+                update(path, status="stopped", outcome="Moved to Inbox trash", agent="")
+                path.rename(unique(trash, path.stem))
+            else:
+                status = "paused" if command == "pause" else "stopped"
+                update(path, status=status, outcome=f"Agent {status}", agent="")
+                log(path, status, "by you; completed actions were not undone")
+
+
+def cmd_ls(args):
+    items = []
+    others = 0
+    for p in sorted(INBOX.glob("*")):
+        if p.is_dir() or p.name.startswith("."):
+            continue
+        if p.suffix == ".md":
+            fm, _ = read(p)
+            if fm.get("type") == "inbox-item":
+                items.append({"file": str(p), **fm})
+                continue
+        others += 1
+    if "--json" in args:
+        print(json.dumps({"items": items, "others": others}, ensure_ascii=False, indent=1))
+    else:
+        for i in items:
+            print(f"{i.get('status', '?'):12} {i.get('kind', ''):8} {pathlib.Path(i['file']).stem}")
+        print(f"({others} other files)")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip()); return
+    c, args = argv[0], argv[1:]
+    if c == "add": cmd_add(args)
+    elif c == "do": cmd_do(args)
+    elif c == "retry": cmd_retry(args)
+    elif c == "file": cmd_file(args)
+    elif c in ("stop", "pause", "resume", "delete"):
+        if len(args) != 1: sys.exit(f"usage: inbox {c} <file>")
+        try:
+            cmd_control(c, args)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            sys.exit(str(exc))
+    elif c == "ls": cmd_ls(args)
+    elif c == "path": print(INBOX)
+    elif c == "log":
+        if len(args) < 3: sys.exit("usage: inbox log <file> <verb> <text> [link]")
+        log(resolve(args[0]), args[1], args[2], args[3] if len(args) > 3 else None)
+    elif c == "set":
+        path = resolve(args[0])
+        fields = dict(a.split("=", 1) for a in args[1:] if "=" in a)
+        update(path, **fields)
+    elif c == "_run":
+        # Let the launcher save the terminal address before the agent writes to the item.
+        with item_control(args[0]) as path:
+            pass
+        run_role(path, args[1], args[2] if len(args) > 2 else None)
+    else:
+        sys.exit(f"inbox: unknown command {c} (see inbox --help)")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Inbox agents: sending mail through HEY is blocked unless the person allowed it on this item.
+real=$(PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '/daily-inbox/bin/guard' | paste -sd: -) command -v hey)
+if [ "$INBOX_MAY_SEND" != 1 ]; then
+  case "$1 $2" in
+    compose*|reply*|forward*|bulk-reply*|"draft send"*)
+      echo "hey: sending is blocked for inbox agents. Save a draft instead (hey draft ...)." >&2; exit 2;;
+  esac
+fi
+exec "$real" "$@"
