@@ -1,134 +1,31 @@
-// Open PRs and assigned Jira issues for the shown space, with settings in a gear popup.
+// Boards: open PRs and assigned issues for the shown space. Board settings open
+// from the gear (props.view "settings"), board sources from the space (props.view "sources").
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, openOverlay, panes, props, readTextFile, setShared, shared, spaces, theme, window } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, closeOverlay, exec, openOverlay, panes, props, setShared, shared, spaces, theme, window } from "herdr";
 import { activeProfile, profileOf, profileSettings } from "./profile.js";
 import { rowLook, tint } from "./status.js";
 import { color as spaceColor } from "./space-mark.js";
+import { TRACKER_NAMES, errorText, isSetupError, issues, loadLocal, originRepo, pullRequests, spaceSources, unique } from "./providers.js";
+import { SourcesDialog } from "./sources-view.js";
 
-const FIELDS = "number,title,repository,isDraft,url,createdAt,updatedAt";
-const JQL = "assignee = currentUser() AND statusCategory != Done";
-
-// The Jira site for spaces that set none, from the untracked mods/daily-boards/local.json:
-// { "jiraSite": "https://company.atlassian.net" }. Empty: such spaces show no Jira issues.
-let LEGACY_JIRA_SITE = "";
-async function loadLocal() {
-  try {
-    const site = JSON.parse(await readTextFile(`${appHome()}/mods/daily-boards/local.json`) ?? "{}").jiraSite;
-    if (typeof site === "string") LEGACY_JIRA_SITE = site.trim().replace(/\/+$/, "").toLowerCase();
-  } catch { /* no local settings */ }
-}
-const projectKey = /^[A-Z][A-Z0-9_]{0,30}$/;
-const githubSource = /^[\w.-]+(?:\/[\w.-]+)?$/;
-const unique = (items, key) => [...new Map(items.map(item => [key(item), item])).values()];
-const errorText = error => String(error?.message ?? error).slice(0, 120);
+export const openSources = spaceId => openOverlay({ mod: "daily-boards", kind: "dialog", frame: "none",
+  width: 500, height: 580, props: { view: "sources", space: spaceId } });
 
 function currentScope() {
   const profile = activeProfile();
-  // Boards are per space only: profile-level sources are ignored.
-  const settings = { ...profileSettings(profile), gh: [], jira: [], jiraSite: "" };
   const space = spaces().find(s => s.active && profileOf(s) === profile);
-  const overrideMap = shared("boards.space-sources") ?? {};
-  const hasOverride = Boolean(space && Object.prototype.hasOwnProperty.call(overrideMap, space.id));
-  const override = hasOverride && overrideMap[space.id] && typeof overrideMap[space.id] === "object" ? overrideMap[space.id] : {};
-  const rawGh = hasOverride ? (Array.isArray(override.gh) ? override.gh : []) : settings.gh;
-  const gh = unique(rawGh.filter(item => typeof item === "string").map(slug => slug.trim()).filter(slug => githubSource.test(slug)), slug => slug.toLowerCase());
-  const rawJira = hasOverride ? (Array.isArray(override.jira) ? override.jira : []) : settings.jira;
-  const configuredProjects = [...new Set(rawJira.filter(item => typeof item === "string").map(key => key.trim().toUpperCase()).filter(key => projectKey.test(key)))];
-  const legacyProject = !hasOverride && space && shared("boards.jira-projects")?.[space.id];
-  const project = typeof legacyProject === "string" && projectKey.test(legacyProject) ? legacyProject : null;
-  const projects = hasOverride ? configuredProjects : settings.jira.length ? configuredProjects : project ? [project] : [];
-  const rawSite = hasOverride ? (typeof override.jiraSite === "string" ? override.jiraSite : "") : settings.jiraSite;
-  const jiraHost = rawSite.trim().replace(/^https:\/\//i, "").replace(/\/+$/, "").toLowerCase();
-  const jiraSite = jiraHost ? `https://${jiraHost}` : LEGACY_JIRA_SITE;
-  const useOrigin = (hasOverride ? gh.length === 0 : !settings.gh.length) && Boolean(space);
-  const tabs = useOrigin ? new Set(space.tabs.map(tab => tab.id)) : null;
+  const src = spaceSources(space?.id);
+  const tabs = src.remote && space ? new Set(space.tabs.map(tab => tab.id)) : null;
   const cwd = tabs && (panes().find(p => tabs.has(p.tab) && p.terminal && p.cwd)?.cwd || space.folder);
-  const origin = useOrigin ? [space.id, space.machine, cwd] : null;
-  const key = JSON.stringify([profile, space?.id ?? null, hasOverride, settings.gh, gh, origin, settings.jira, projects, jiraSite]);
-  return { profile, name: settings.name, space, cwd, gh, useOrigin, projects, project, jiraSite, key, hasOverride,
-    invalidGh: gh.length === 0 && rawGh.length > 0,
-    invalidJira: configuredProjects.length === 0 && rawJira.length > 0,
-    canLinkProject: Boolean(space && !hasOverride && !settings.jira.length) };
+  const key = JSON.stringify([profile, space?.id ?? null, src, tabs ? [space.machine, cwd] : null]);
+  return { profile, name: profileSettings(profile).name, space, cwd, src, key };
 }
-async function githubRepo(scope) {
-  if (!scope.cwd) return null;
-  const r = await exec("git", ["remote", "get-url", "origin"], { cwd: scope.cwd, on: scope.space.machine, timeout: 4000 });
-  if (r.code !== 0) return null;
-  const match = /^(?:https?:\/\/github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+)\/?$/i.exec(r.stdout.trim());
-  return match?.[1].replace(/\.git$/i, "") || null;
-}
+
 const age = (iso) => {
   const h = Math.max(0, (Date.now() - Date.parse(iso)) / 36e5);
   return h < 1 ? "now" : h < 24 ? `${Math.floor(h)}h` : `${Math.floor(h / 24)}d`;
 };
-
-async function search(source, args) {
-  const isRepo = source.includes("/");
-  const r = await exec("gh", ["search", "prs", isRepo ? "--repo" : "--owner", source,
-    "--state", "open", "--limit", "50", "--json", FIELDS, ...args], { timeout: 60000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "gh failed");
-  return JSON.parse(r.stdout).filter(pr => {
-    const repo = pr.repository?.nameWithOwner?.toLowerCase();
-    return Boolean(repo && (isRepo ? repo === source.toLowerCase() : repo.startsWith(source.toLowerCase() + "/")));
-  });
-}
-
-const prQueries = {
-  mine: ["--author", "@me"],
-  changes: ["--author", "@me", "--review", "changes_requested"],
-  approved: ["--author", "@me", "--review", "approved"],
-  reviews: ["--review-requested", "@me"],
-};
-async function github(scope) {
-  const origin = scope.useOrigin ? await githubRepo(scope) : null;
-  const sources = origin ? [origin] : scope.gh;
-  const data = { sources, prError: scope.invalidGh ? "Set a GitHub owner or owner/repo." : null };
-  await Promise.all(Object.entries(prQueries).map(async ([key, args]) => {
-    const results = await Promise.allSettled(sources.map(source => search(source, args)));
-    data[key] = unique(results.flatMap(result => result.status === "fulfilled" ? result.value : []), pr => pr.url);
-    const error = results.find(result => result.status === "rejected");
-    if (error) data.prError ??= errorText(error.reason);
-  }));
-  return data;
-}
-
-// Jira CLI takes its server from its local configuration. Match the profile to
-// that trusted destination, never pass a profile-provided server to the CLI.
-const jiraScript = `
-config=\${JIRA_CONFIG_FILE:-$HOME/.config/.jira/.config.yml}
-server=$(awk '
-  /^server[[:space:]]*:/ {
-    count++; sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]+$/, "");
-    gsub(/^"|"$/, ""); sub(/\\/+$/, ""); print tolower($0)
-  }
-  END { if (count != 1) exit 1 }
-' "$config" 2>/dev/null) || server=
-if [ -z "$server" ] || [ "$server" != "$1" ]; then
-  echo "Jira CLI config must target $1" >&2
-  exit 1
-fi
-if [ "$server" = "$2" ]; then
-  export JIRA_API_TOKEN="\${JIRA_API_TOKEN:-$ATLASSIAN_API_TOKEN}"
-elif [ -z "$JIRA_API_TOKEN" ]; then
-  echo "Configure JIRA_API_TOKEN for $1" >&2
-  exit 1
-fi
-unset ATLASSIAN_API_TOKEN
-exec jira --config "$config" issue list -p "$3" -q "$4" --plain --no-headers --columns key,status,summary --delimiter '|'
-`;
-async function jira(site, project) {
-  if (!/^https:\/\/[a-z\d][a-z\d.-]*\.[a-z]{2,}$/.test(site)) throw new Error("Set a valid HTTPS Jira site URL.");
-  const r = await exec("fnox", ["exec", "--", "sh", "-c", jiraScript, "boards-jira", site,
-    LEGACY_JIRA_SITE, project, JQL], { timeout: 90000 });
-  const text = (r.stdout + r.stderr).replace(/\x1b\[[0-9;]*m/g, "");
-  if (/No result found/i.test(text)) return [];
-  if (r.code !== 0) throw new Error(text.trim().split("\n").at(-1) || "jira failed");
-  return r.stdout.split("\n").filter(Boolean).map((l) => {
-    const [key, status, ...rest] = l.split("|").map((s) => s.trim());
-    return { key, status, title: rest.join("|"), url: `${site}/browse/${key}` };
-  }).filter(issue => issue.key.startsWith(`${project}-`) && /^\d+$/.test(issue.key.slice(project.length + 1)));
-}
 
 // Settings live in shared("boards.settings") and apply to every profile and space.
 const DEFAULTS = {
@@ -164,7 +61,7 @@ export default class Boards extends View {
     this.filter = "all";
     this.hovered = null;
     this.copied = null;
-    this.projectInput = InputState.new({ placeholder: "Jira project key, such as TEAM" });
+    if (props()?.view === "sources") { this.sources = new SourcesDialog(this, cx); return; }
     if (checking() || props()?.view === "settings") return;
     cx.spawn(async cx => { await loadLocal(); this.refresh(cx); });
     // Check once a minute whether the chosen interval has passed.
@@ -184,45 +81,22 @@ export default class Boards extends View {
     if (this.results.size > 24) this.results.delete(this.results.keys().next().value);
     cx.notify();
     cx.spawn(async cx => {
-      const [prs, issues] = await Promise.all([
-        github(scope).catch(reason => ({ sources: [], prError: errorText(reason) })),
-        Promise.allSettled(scope.projects.map(project => jira(scope.jiraSite, project))),
+      const { src } = scope;
+      const origin = src.remote ? await originRepo(scope.space, scope.cwd) : null;
+      const sources = unique([...(origin ? [origin] : []), ...src.repos], s => s.toLowerCase());
+      const [prs, found] = await Promise.all([
+        sources.length ? pullRequests(sources).catch(reason => ({ prError: errorText(reason) }))
+          : Promise.resolve({ prError: null }),
+        issues(src, sources),
       ]);
       if (this.results.get(scope.key) !== result) return;
-      Object.assign(result, { mine: [], changes: [], approved: [], reviews: [] }, prs);
-      result.issues = issues.flatMap(issue => issue.status === "fulfilled" ? issue.value : []);
-      const error = issues.find(issue => issue.status === "rejected");
-      result.jiraError = error ? errorText(error.reason) : scope.invalidJira ? "Set a Jira project key." : null;
+      Object.assign(result, { mine: [], changes: [], approved: [], reviews: [] }, prs, found);
+      result.sources = sources;
+      result.noOrigin = src.remote && !origin;
       result.loading = false;
       result.at = Date.now();
       if (currentScope().key === scope.key) cx.notify();
     });
-  }
-
-  saveProject(scope, cx) {
-    const current = currentScope();
-    if (current.profile !== scope.profile || !current.canLinkProject || current.space.id !== scope.space.id) return;
-    const project = this.projectInput.value().trim().toUpperCase();
-    if (project && !projectKey.test(project)) {
-      this.projectError = "Enter a Jira project key, such as TEAM, or leave it blank.";
-      cx.notify();
-      return;
-    }
-    const next = { ...(shared("boards.jira-projects") ?? {}) };
-    if (project) next[scope.space.id] = project;
-    else delete next[scope.space.id];
-    setShared("boards.jira-projects", next);
-    this.projectInput.blur();
-    this.editing = null;
-    cx.notify();
-  }
-
-  editProject(scope, editorKey, cx) {
-    this.editing = editorKey;
-    this.projectError = null;
-    this.projectInput.set_value(scope.project ?? "");
-    this.projectInput.focus();
-    cx.notify();
   }
 
   open(url) { exec("open", [url]); }
@@ -287,13 +161,13 @@ export default class Boards extends View {
     const compact = s.density === "compact";
     const showCopy = this.hovered === id || this.copied === id;
     const copied = this.copied === id;
-    const copy = showCopy
-      ? div().id(`${id}-copy`).size(22).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
-        .hover(st => st.bg(t.hover)).tooltip(copied ? "Copied" : "Copy link")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => this.copy(id, url, cx))
-        .child(svg(copied ? CHECK : COPY).size(12).flex_none().text_color(copied ? t.done : t.muted))
-      : div().size(22).flex_none();
+    const copy = div().id(`${id}-copy`).size(22).flex_none().flex().items_center().justify_center().rounded(4)
+      .when(showCopy, e => e.cursor_pointer().hover(st => st.bg(t.hover)))
+      .opacity(showCopy ? 1 : 0).transition("opacity", { duration: 140, easing: "ease-out" })
+      .tooltip(copied ? "Copied" : "Copy link")
+      .on_mouse_down("left", (_e, cx) => { if (showCopy) cx.stop_propagation(); })
+      .on_click((_e, cx) => { if (showCopy) this.copy(id, url, cx); })
+      .child(svg(copied ? CHECK : COPY).size(12).flex_none().text_color(copied ? t.done : t.muted));
     const ageText = s.details.age && age ? age : null;
     const metaText = [meta, ageText].filter(Boolean).join(" · ");
     const row = (compact ? h_flex().h(32).gap(8).items_center() : v_flex().py(8).gap(4))
@@ -328,7 +202,7 @@ export default class Boards extends View {
       age: age(pr.updatedAt ?? pr.createdAt), chip: showChip ? this.chip(t, kind, label, compact) : null });
   }
 
-  section(t, key, title, count, rows, { empty, error, urgent = false, action, hue } = {}) {
+  section(t, key, title, count, rows, { empty, error, spaceId, urgent = false, action, hue, density = "comfortable" } = {}) {
     const folded = (shared("boards.folds") ?? {})[key] === true;
     const toggle = () => setShared("boards.folds", { ...(shared("boards.folds") ?? {}), [key]: !folded });
     const pill = urgent && count > 0
@@ -342,58 +216,46 @@ export default class Boards extends View {
       .child(pill)
       .child(div().flex_1())
       .when(Boolean(action), e => e.child(action));
-    const out = [header];
-    if (error) out.push(this.errorLine(t, error));
-    if (!folded) {
-      if (rows.length) out.push(...rows);
-      else if (empty && !error) out.push(div().mx(6).px(26).py(6).text_size(12).text_color(t.dim).child(empty));
-    }
-    return v_flex().gap(2).pt(10).children(out);
+    const body = [];
+    if (error) body.push(this.errorLine(t, error, spaceId));
+    if (rows.length) body.push(...rows);
+    else if (empty && !error) body.push(div().mx(6).px(26).py(6).text_size(12).text_color(t.dim).child(empty));
+    return v_flex().gap(2).pt(10).child(header).child(
+      v_flex().id(`boards-section-body-${key}`).w_full().overflow_hidden().when(folded, e => e.h(0)).opacity(folded ? 0 : 1)
+        .transition("height", { duration: 220, easing: "ease-out" }).transition("opacity", { duration: 220, easing: "ease-out" })
+        .children(body));
   }
 
-  errorLine(t, text) {
+  // A setup problem opens Board sources; anything else is retried.
+  errorLine(t, text, spaceId) {
+    const setup = isSetupError(text) && Boolean(spaceId);
     return h_flex().mx(6).px(10).py(6).gap(8).items_center().rounded(6).bg(tint(t.blocked, "10"))
       .child(div().size(6).flex_none().rounded_full().bg(t.blocked))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.foreground).tooltip(text).child(text))
-      .child(div().id(`boards-retry-${text.length}-${text.slice(0, 12)}`).flex_none().text_size(11).font_medium().text_color(t.accent)
-        .cursor_pointer().hover(st => st.opacity(0.75)).on_click((_e, cx) => this.refresh(cx)).child("Retry"));
+      .child(div().id(`boards-fix-${text.length}-${text.slice(0, 12)}`).flex_none().text_size(11).font_medium().text_color(t.accent)
+        .cursor_pointer().hover(st => st.opacity(0.75))
+        .on_click((_e, cx) => setup ? openSources(spaceId) : this.refresh(cx)).child(setup ? "Set up" : "Retry"));
   }
 
   note(t, text, color) {
     return div().mx(6).px(10).py(6).text_size(11).text_color(color ?? t.dim).child(text);
   }
 
-  emptyState(t, scope, editorKey) {
-    const chooseSources = () => openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 460, height: 400,
-      props: { profileView: "space-boards", space: scope.space.id } });
+  emptyState(t, scope) {
     if (!scope.space) return v_flex().px(18).pt(28).gap(8)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("No space open"))
-      .child(div().text_size(12).text_color(t.muted).child("Open a space to see the pull requests and Jira issues that belong to it."));
+      .child(div().text_size(12).text_color(t.muted).child("Open a space to see the pull requests and issues that belong to it."));
     return v_flex().px(18).pt(28).gap(10)
       .child(svg(LAYERS).size(20).text_color(t.dim))
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Nothing linked to this space yet"))
       .child(div().text_size(12).text_color(t.muted)
-        .child("Boards lists the pull requests that need you, your Jira issues and the PRs you are waiting on. It reads this space's GitHub remote, or the sources you choose."))
-      .child(h_flex().pt(4).gap(8).flex_wrap()
-        .child(this.button(t, "boards-choose-sources", "Choose sources", () => chooseSources(), { primary: true }))
-        .when(Boolean(editorKey), e => e.child(this.button(t, "boards-link-jira", "Link Jira project",
-          (_e, cx) => this.editProject(scope, editorKey, cx), { icon: PLUS }))));
+        .child("Boards lists the pull requests that need you, the issues assigned to you and the PRs you are waiting on. Pick the repositories and issue tracker for this space."))
+      .child(h_flex().pt(4).gap(8)
+        .child(this.button(t, "boards-choose-sources", "Choose sources", () => openSources(scope.space.id), { primary: true })));
   }
-
-  projectEditor(t, scope) {
-    return v_flex().mx(12).mt(10).p(10).gap(8).rounded(8).bg(t.surface).border_1().border_color(t.border)
-      .child(div().text_size(11).font_medium().text_color(t.muted).child(`Jira project for ${scope.space.name}`))
-      .child(div().h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background)
-        .child(Input.new(this.projectInput).h_full().text_size(12)))
-      .child(div().text_size(11).text_color(this.projectError ? t.blocked : t.dim).child(this.projectError ?? "Leave blank to unlink Jira."))
-      .child(h_flex().gap(8).justify_end()
-        .child(this.button(t, "boards-cancel-project", "Cancel", (_e, cx) => { this.projectInput.blur(); this.editing = null; cx.notify(); }))
-        .child(this.button(t, "boards-save-project", "Save", (_e, cx) => this.saveProject(scope, cx), { primary: true })));
-  }
-
-  // Render -----------------------------------------------------------------
 
   render(cx) {
+    if (props()?.view === "sources") return this.sources.render(cx);
     if (props()?.view === "settings") return this.renderSettings();
     const content = this.renderPanel(cx);
     if (!props()?.dailyPanelMotion) return content;
@@ -420,13 +282,8 @@ export default class Boards extends View {
 
   renderPanel(cx) {
     const t = theme(), s = boardSettings();
-    const scope = currentScope(), scopeKey = scope.key;
+    const scope = currentScope(), scopeKey = scope.key, src = scope.src;
     const d = this.results.get(scopeKey) ?? {};
-    const editorKey = scope.canLinkProject ? JSON.stringify([scope.profile, scope.space.id]) : null;
-    if (this.editing && this.editing !== editorKey) {
-      this.projectInput.blur();
-      this.editing = null;
-    }
     if (this.scopeKey !== scopeKey) {
       this.scopeKey = scopeKey;
       this.filter = "all";
@@ -447,13 +304,13 @@ export default class Boards extends View {
     const reviews = list("reviews").filter(pr => fresh(pr) && !acted.has(pr.url)).sort(byAge);
     const needsUrls = new Set([...acted, ...reviews.map(pr => pr.url)]);
     const waiting = list("mine").filter(pr => !needsUrls.has(pr.url) && fresh(pr));
-    const issues = list("issues");
-    const hasPrs = Boolean(scope.gh.length || d.sources?.length);
-    const hasJira = Boolean(scope.projects.length || scope.invalidJira);
-    const canFilter = (hasPrs || scope.invalidGh || Boolean(d.prError)) && hasJira;
+    const found = list("issues");
+    const hasPrs = Boolean(d.sources?.length || d.prError || (!d.at && (src.remote || src.repos.length)));
+    const hasIssues = src.tracker !== "none";
+    const canFilter = hasPrs && hasIssues;
     if (!canFilter) this.filter = "all";
-    const showPrs = this.filter !== "jira" && (hasPrs || Boolean(d.prError));
-    const showJira = this.filter !== "prs" && hasJira;
+    const showPrs = this.filter !== "jira" && hasPrs;
+    const showIssues = this.filter !== "prs" && hasIssues;
 
     // The sidebar badge counts what needs you, whatever sections are shown.
     const badgeKey = scope.space ? "boards.space-needs" : "boards.profile-needs";
@@ -467,26 +324,22 @@ export default class Boards extends View {
     const accents = s.spaceColor !== "none" && Boolean(scope.space);
     const wash = s.spaceColor === "wash" && Boolean(scope.space);
     const compact = s.density === "compact";
-    const editing = editorKey !== null && this.editing === editorKey;
+    const spaceId = scope.space?.id;
 
     const rows = [];
-    if (editing) rows.push(this.projectEditor(t, scope));
-    const configured = hasPrs || hasJira || scope.useOrigin || scope.invalidGh;
-    if (!d.at && configured) {
+    const configured = src.remote || src.repos.length || hasIssues;
+    if (!d.at && configured && scope.space) {
       rows.push(h_flex().mx(6).px(10).pt(16).gap(8).items_center().text_size(12).text_color(t.muted)
         .child(svg(REFRESH).size(13).flex_none().text_color(t.dim).spin(1000))
         .child("Loading pull requests and issues…"));
-    } else if (!d.at || (!hasPrs && !hasJira && !d.prError)) {
-      if (!editing) rows.push(this.emptyState(t, scope, editorKey));
+    } else if (!scope.space || !d.at || (!hasPrs && !hasIssues)) {
+      rows.push(this.emptyState(t, scope));
     } else {
-      if (!hasPrs && !d.prError && scope.useOrigin && this.filter !== "jira") {
+      if (d.noOrigin && !src.repos.length && this.filter !== "jira") {
         rows.push(h_flex().mx(6).px(10).pt(12).gap(6).items_center().text_size(11).text_color(t.dim)
-          .child("No GitHub remote for this space.")
-          .when(Boolean(scope.space), e => e.child(div().id("boards-no-origin-sources").text_color(t.accent).font_medium().cursor_pointer()
-            .hover(st => st.opacity(0.75))
-            .on_click(() => openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 460, height: 400,
-              props: { profileView: "space-boards", space: scope.space.id } }))
-            .child("Choose sources"))));
+          .child("No GitHub remote in this space.")
+          .child(div().id("boards-no-origin-sources").text_color(t.accent).font_medium().cursor_pointer()
+            .hover(st => st.opacity(0.75)).on_click(() => openSources(spaceId)).child("Add repositories")));
       }
       const prError = d.prError ? `GitHub: ${d.prError}` : null;
       const needsOn = showPrs && s.sections.needs, waitingOn = showPrs && s.sections.waiting;
@@ -497,29 +350,28 @@ export default class Boards extends View {
           ...approved.map(p => this.prItem(t, s, p, "approved", "Approved")),
         ];
         rows.push(this.section(t, "needs", "Needs you", needs.length, needs,
-          { empty: "Nothing waiting on you", error: prError, urgent: true, hue: accents ? hue : null }));
+          { empty: "Nothing waiting on you", error: prError, spaceId, urgent: true, hue: accents ? hue : null, density: s.density }));
       }
-      if (showJira && s.sections.jira) {
-        const title = scope.projects.length ? `Jira · ${scope.projects.join(", ")}` : "Jira";
-        const action = editorKey && !editing
-          ? this.iconButton(t, "boards-edit-jira", PEN, "Change the Jira project", (_e, cx) => this.editProject(scope, editorKey, cx))
-          : null;
-        rows.push(this.section(t, "jira", title, issues.length,
-          issues.map(i => this.item(t, s, { id: `jira-${i.key}`, title: i.title, url: i.url, meta: i.key,
-            chip: i.status ? this.chip(t, "status", i.status, compact) : null })),
-          { empty: "No open issues assigned to you", error: d.jiraError ? `Jira: ${d.jiraError}` : null, action, hue: accents ? hue : null }));
+      if (showIssues && s.sections.jira) {
+        const scopeName = src.tracker === "jira" ? src.jira.join(", ") : src.tracker === "linear" ? src.linearTeam : "";
+        const title = scopeName ? `${TRACKER_NAMES[src.tracker]} · ${scopeName}` : TRACKER_NAMES[src.tracker];
+        rows.push(this.section(t, "jira", title, found.length,
+          found.map(i => this.item(t, s, { id: `issue-${i.url}`, title: i.title, url: i.url, meta: i.key,
+            age: i.updatedAt ? age(i.updatedAt) : null, chip: i.status ? this.chip(t, "status", i.status, compact) : null })),
+          { empty: "No open issues assigned to you", error: d.issueError ? `${TRACKER_NAMES[src.tracker]}: ${d.issueError}` : null,
+            spaceId, hue: accents ? hue : null, density: s.density }));
       }
       if (waitingOn) {
         rows.push(this.section(t, "waiting", "Waiting on others", waiting.length,
           waiting.map(p => this.prItem(t, s, p, "draft", "Draft")),
-          { empty: "None of your PRs are waiting", error: needsOn ? null : prError, hue: accents ? hue : null }));
+          { empty: "None of your PRs are waiting", error: needsOn ? null : prError, spaceId, hue: accents ? hue : null, density: s.density }));
       }
       if (showPrs && stale) rows.push(this.note(t, `${stale} PR${stale === 1 ? "" : "s"} older than ${s.staleDays} days hidden`));
-      if (!hasJira && editorKey && !editing && this.filter === "all") {
-        rows.push(h_flex().id("boards-add-jira").mx(6).mt(10).px(10).h(30).gap(6).items_center().rounded(6).cursor_pointer()
+      if (!hasIssues && spaceId && this.filter === "all") {
+        rows.push(h_flex().id("boards-add-tracker").mx(6).mt(10).px(10).h(30).gap(6).items_center().rounded(6).cursor_pointer()
           .text_size(12).text_color(t.muted).hover(st => st.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => this.editProject(scope, editorKey, cx))
-          .child(svg(PLUS).size(13).flex_none().text_color(t.dim)).child("Link Jira project"));
+          .on_click(() => openSources(spaceId))
+          .child(svg(PLUS).size(13).flex_none().text_color(t.dim)).child("Add an issue tracker"));
       }
     }
 
@@ -532,6 +384,7 @@ export default class Boards extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(scope.space?.name ?? scope.name))
       .when(canFilter, e => e.child(this.filterTabs(t)))
       .child(this.iconButton(t, "boards-refresh", REFRESH, updated, (_e, cx) => this.refresh(cx), { spin: Boolean(d.loading) }))
+      .when(Boolean(spaceId), e => e.child(this.iconButton(t, "boards-sources", PEN, "Board sources", () => openSources(spaceId))))
       .child(this.iconButton(t, "boards-settings", GEAR, "Board settings", () => openSettings()));
 
     return div().size_full().bg(t.chrome).child(
@@ -566,7 +419,7 @@ export default class Boards extends View {
         .child(div().text_size(13).font_semibold().child("Board settings"))
         .child(this.iconButton(t, "boards-settings-close", X, "Close", () => close())))
       .child(v_flex().id("boards-settings-body").flex_1().min_h(0).overflow_y_scrollbar().px(14).pb(14).gap(14)
-        .child(group("Sections", toggles("sections", [["needs", "Needs you"], ["jira", "Jira issues"], ["waiting", "Waiting on others"]])))
+        .child(group("Sections", toggles("sections", [["needs", "Needs you"], ["jira", "Issues"], ["waiting", "Waiting on others"]])))
         .child(group("Hide PRs older than", segmented("staleDays", [[7, "7d"], [14, "14d"], [30, "30d"], [90, "90d"], [0, "Keep all"]])))
         .child(group("Refresh", segmented("refreshMin", [[2, "2 min"], [5, "5 min"], [15, "15 min"], [0, "Manual"]])))
         .child(group("Density", segmented("density", [["comfortable", "Comfortable"], ["compact", "Compact"]])))
