@@ -59,7 +59,10 @@
     "ctrl-9": "space.select:9",
     "cmd-shift-n": "mod.open:new-worktree",
     "cmd-shift-t": "space.new",
-    "cmd-alt-t": "mod.open:auto-title"
+    "cmd-alt-t": "mod.open:auto-title",
+    "cmd-shift-f": "project-search.toggle",
+    "f4": "project-search.next",
+    "shift-f4": "project-search.prev"
   },
   "terminal": {
     "cmd-c": "terminal.copy",
@@ -67,7 +70,7 @@
     "ctrl-v": "terminal.paste_image",
     "alt-left": "send:\u001bb",
     "alt-right": "send:\u001bf",
-    "alt-backspace": "send:\u001b\u007f",
+    "alt-backspace": "send:\u001b",
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015",
@@ -104,7 +107,8 @@
     "alt-f3": "file-editor.next-change",
     "alt-shift-f3": "file-editor.prev-change",
     "cmd-\\": "file-editor.split-right",
-    "cmd-alt-\\": "file-editor.other-side"
+    "cmd-alt-\\": "file-editor.other-side",
+    "cmd-shift-f": "file-editor.search-project"
   },
   "mod:file-editor > Input": {
     "cmd-f": "file-editor.find",
@@ -113,7 +117,8 @@
     "cmd-shift-v": "file-editor.preview",
     "cmd-\\": "file-editor.split-right",
     "cmd-alt-\\": "file-editor.other-side",
-    "ctrl-shift-v": "file-editor.preview"
+    "ctrl-shift-v": "file-editor.preview",
+    "cmd-shift-f": "file-editor.search-project"
   },
   "mod:daily-file-explorer": {
     "cmd-z": "daily-file-explorer.undo",
@@ -126,10 +131,14 @@
     "cmd-alt-shift-c": "file-explorer.copy-relative-path"
   },
   "layout:daily": {
+    "cmd-i": "daily-side.capture",
+    "cmd-shift-i": "daily-side.toggle-inbox",
+    "cmd-l": "daily-inbox.focus-input",
     "cmd-s": "daily-side.fold-sidebar",
     "cmd-b": "daily-side.fold-sidebar",
     "cmd-shift-s": "daily-side.toggle-spaces",
     "cmd-w": "daily-side.close-tab",
+    "cmd-shift-w": "daily-side.close-pane",
     "cmd-ctrl-1": "daily-side.profile-1",
     "cmd-ctrl-2": "daily-side.profile-2",
     "cmd-ctrl-3": "daily-side.profile-3",
@@ -141,17 +150,12 @@
     "cmd-ctrl-9": "daily-side.profile-9",
     "cmd-ctrl-p": "daily-side.cycle-profile",
     "cmd-n": "daily-side.new-space",
-    "cmd-shift-t": "daily-side.new-space",
+    "cmd-shift-t": "daily-side.reopen-tab",
     "cmd-t": "daily-side.new-tab",
     "cmd-shift-b": "layout.toggle:boards",
     "cmd-shift-f": "daily-side.toggle-files",
     "cmd-shift-c": "daily-side.toggle-changes",
-    "cmd-shift-a": {
-      "command": "layout.toggle",
-      "args": {
-        "id": "agents"
-      }
-    },
+    "cmd-shift-a": "daily-side.toggle-agents",
     "ctrl-tab": {
       "command": "mod.open",
       "args": {
@@ -164,15 +168,15 @@
         "name": "daily-switcher-back"
       }
     },
-    "cmd-1": "daily-side.space-1",
-    "cmd-2": "daily-side.space-2",
-    "cmd-3": "daily-side.space-3",
-    "cmd-4": "daily-side.space-4",
-    "cmd-5": "daily-side.space-5",
-    "cmd-6": "daily-side.space-6",
-    "cmd-7": "daily-side.space-7",
-    "cmd-8": "daily-side.space-8",
-    "cmd-9": "daily-side.space-9",
+    "cmd-1": "daily-side.profile-1",
+    "cmd-2": "daily-side.profile-2",
+    "cmd-3": "daily-side.profile-3",
+    "cmd-4": "daily-side.profile-4",
+    "cmd-5": "daily-side.profile-5",
+    "cmd-6": "daily-side.profile-6",
+    "cmd-7": "daily-side.profile-7",
+    "cmd-8": "daily-side.profile-8",
+    "cmd-9": "daily-side.profile-9",
     "ctrl-1": "daily-side.space-1",
     "ctrl-2": "daily-side.space-2",
     "ctrl-3": "daily-side.space-3",
@@ -198,7 +202,9 @@
       "args": {
         "name": "daily-spaces-back"
       }
-    }
+    },
+    "cmd-shift-g": "daily-side.toggle-branch",
+    "cmd-shift-r": "daily-side.branch-full"
   },
   "mod:daily-switcher": {
     "ctrl-tab": "daily-switcher.next",
@@ -231,5 +237,15 @@
     "cmd-[": "daily-spaces-back.prev",
     "escape": "daily-spaces-back.cancel",
     "cmd-escape": "daily-spaces-back.cancel"
+  },
+  "mod:project-search": {
+    "alt-up": "project-search.older",
+    "alt-down": "project-search.newer"
+  },
+  "mod:project-search > Input": {
+    "cmd-shift-f": "project-search.toggle",
+    "down": "project-search.list",
+    "tab": "project-search.tab",
+    "shift-tab": "project-search.back-tab"
   }
 }
