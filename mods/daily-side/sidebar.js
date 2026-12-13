@@ -2,7 +2,7 @@ import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
-export const expanded = width => typeof width === "number" && width >= 160;
+export const expanded = width => typeof width === "number" && width >= 120;
 // The rail stays slim on every platform: on macOS the titlebar-gap strip makes room for the window buttons.
 export const railWidth = () => 48;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
@@ -69,4 +69,32 @@ export function toggleSidebar() {
   setShared(sidebarWidthKey(), width);
   if (sidebarMode() === "hide") hideSidebar();
   else { resizeSidebar(railWidth()); if (macos()) run("layout.show", TITLEBAR_GAP); }
+}
+
+// The panel shortcuts in the sidebar's tile row; those that don't fit in two rows go to More.
+export const PANELS = [
+  { id: "inbox", glyph: "inbox", label: "Inbox", key: "⇧⌘I" },
+  { id: "boards", glyph: "layers", label: "Boards", key: "⇧⌘B" },
+  { id: "files", glyph: "folder", label: "Files", key: "⇧⌘F" },
+  { id: "changes", glyph: "git-compare", label: "Changes", key: "⇧⌘C" },
+  { id: "branch", glyph: "git-branch", label: "Branch", key: "⇧⌘G" },
+];
+
+export function panelOpen(id, root = layout()) {
+  if (id === "boards") { const b = findNode(root, "boards"); return Boolean(b && !b.hidden); }
+  const panel = findNode(root, "panel");
+  return Boolean(panel && !panel.hidden && findNode(root, "panel-body")?.active === id);
+}
+
+export function togglePanel(id) {
+  const root = layout(), boards = id === "boards";
+  const panel = findNode(root, boards ? "boards" : "panel");
+  if (!panel) return;
+  if (panelOpen(id, root)) {
+    run("layout.hide", { id: panel.id });
+    return;
+  }
+  setShared(`daily.panel-reveal.${id}`, layoutOptions().panel_motion !== false ? Date.now() : null);
+  if (!boards) run("layout.select", { stack: "panel-body", child: id });
+  run("layout.show", { id: panel.id });
 }

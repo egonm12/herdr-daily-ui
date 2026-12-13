@@ -2,7 +2,13 @@
   "place": "none",
   "palette": [
     { "title": "Switch profile", "command": "daily-side.pick-profile" },
-    { "title": "Manage profiles", "command": "daily-side.profiles" }
+    { "title": "Manage profiles", "command": "daily-side.profiles" },
+    { "title": "Show or hide agents", "command": "daily-side.toggle-agents", "words": "agents status pulse sidebar" },
+    { "title": "Collapse or expand tab group", "command": "daily-side.fold-group", "words": "fold group tabs" },
+    { "title": "Collapse or expand all tab groups", "command": "daily-side.fold-all", "words": "fold groups tabs" },
+    { "title": "Pin or unpin tab group", "command": "daily-side.pin-group", "words": "group tabs keep" },
+    { "title": "Move tab to group", "command": "daily-side.move-to-group", "words": "group tabs" },
+    { "title": "Undo tab group change", "command": "daily-side.undo-groups", "words": "group tabs undo" }
   ],
   "cloned_from": {
     "name": "sheet-side",
