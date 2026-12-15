@@ -1,7 +1,8 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, layout, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
-import { PANELS, findNode, panelOpen, togglePanel } from "./sidebar.js";
+import { panels, findNode, panelOpen, togglePanel } from "./sidebar.js";
+import { flag } from "./flags.js";
 import { rememberTab } from "./reopen.js";
 import { activeProfile, addProfile, profiles, reorderProfile, setProfile } from "./profile.js";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
@@ -189,10 +190,10 @@ export class SidebarMenu {
         closeOverlay(props().overlay);
         openOverlay({ mod: "daily-side", kind: "window", key: "daily-space-theme", frame: "none", width: 704, height: 596, props: { profileView: "space-theme", space: id } });
       } },
-      { label: "Boards settings…", icon: "layers", action: () => {
+      ...(flag("boards") ? [{ label: "Boards settings…", icon: "layers", action: () => {
         closeOverlay(props().overlay);
         openOverlay({ mod: "daily-boards", kind: "dialog", frame: "none", width: 500, height: 580, props: { view: "sources", space: id } });
-      } },
+      } }] : []),
       ...(profiles().length > 1 ? [{ label: "Move to profile…", icon: "layers", action: () => this.openProfiles({moveSpace: id}) }] : []),
       { ...command("Close", "x", "space.close"), separated: true, ...(hasPinnedGroups(id) ? { action: () => {
         closeOverlay(props().overlay);
@@ -272,7 +273,7 @@ export class SidebarMenu {
   moreItems() {
     const panel = findNode(layout(), "skillshare-panel");
     const done = (action) => () => { closeOverlay(props().overlay); action(); };
-    const extra = PANELS.filter(p => (this.options.panels ?? []).includes(p.id));
+    const extra = panels().filter(p => (this.options.panels ?? []).includes(p.id));
     return [
       ...extra.map(p => ({ label: `${p.label}  ${p.key}`, icon: p.glyph, checked: panelOpen(p.id), action: done(() => togglePanel(p.id)) })),
       ...(panel ? [{ label: "Skillshare", icon: "skillshare", checked: !panel.hidden, action: done(() => run("layout.toggle", { id: "skillshare-panel" })) }] : []),

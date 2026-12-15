@@ -1,4 +1,5 @@
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
+import { flag } from "./flags.js";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
@@ -73,12 +74,16 @@ export function toggleSidebar() {
 
 // The panel shortcuts in the sidebar's tile row; those that don't fit in two rows go to More.
 export const PANELS = [
-  { id: "inbox", glyph: "inbox", label: "Inbox", key: "⇧⌘I" },
-  { id: "boards", glyph: "layers", label: "Boards", key: "⇧⌘B" },
+  { id: "inbox", glyph: "inbox", label: "Inbox", key: "⇧⌘I", flag: "inbox" },
+  { id: "boards", glyph: "layers", label: "Boards", key: "⇧⌘B", flag: "boards" },
   { id: "files", glyph: "folder", label: "Files", key: "⇧⌘F" },
   { id: "changes", glyph: "git-compare", label: "Changes", key: "⇧⌘C" },
   { id: "branch", glyph: "git-branch", label: "Branch", key: "⇧⌘G" },
 ];
+
+// The panels whose feature flag is on (or that have none).
+export const panels = () => PANELS.filter(p => !p.flag || flag(p.flag));
+export const panelEnabled = id => panels().some(p => p.id === id);
 
 export function panelOpen(id, root = layout()) {
   if (id === "boards") { const b = findNode(root, "boards"); return Boolean(b && !b.hidden); }
@@ -87,6 +92,7 @@ export function panelOpen(id, root = layout()) {
 }
 
 export function togglePanel(id) {
+  if (!panelEnabled(id)) return;
   const root = layout(), boards = id === "boards";
   const panel = findNode(root, boards ? "boards" : "panel");
   if (!panel) return;

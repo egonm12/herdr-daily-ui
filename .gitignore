@@ -15,7 +15,7 @@
 !/themes/daily-dark.json
 !/tests/
 /tests/*
-!/tests/daily-profiles.test.mjs
+!/tests/daily-*.test.mjs
 !/mods/
 /mods/*
 !/mods/daily-*/

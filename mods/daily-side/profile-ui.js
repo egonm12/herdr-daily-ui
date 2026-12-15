@@ -4,6 +4,7 @@ import { props, closeOverlay, readTextFile, appHome, spaces, agents, knownAgents
 import { profiles, activeProfile, setProfile, profileOf, profileAssignment, moveSpace, updateProfile, addProfile, reorderProfile, deleteProfile, hiddenNeeds } from "./profile.js";
 import { waitingByProfile, waitChip } from "./elsewhere.js";
 import { DEFAULT_THEME, clearSpaceTheme, overridingSpaces, profileTheme, setSpaceTheme, spaceTheme, themePicker } from "./theme.js";
+import { flag } from "./flags.js";
 
 const COLORS = ["#486bca", "#398650", "#9258b5", "#217f82", "#a84a76", "#945828", "#6b7280"];
 const safeId = value => String(value).replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -244,9 +245,9 @@ export class ProfileOverlay extends View {
           div().truncate().text_color(t.foreground).child(s.name),
           div().truncate().text_size(11).text_color(t.muted).child(assignment.reason === "rule" ? `Rule: ${assignment.rule}` : assignment.reason === "manual" ? "Manual assignment" : "Default assignment")
         ]),
-        this.button(`profile-space-boards-${safeId(s.id)}`, "Boards…", () => {
+        ...(flag("boards") ? [this.button(`profile-space-boards-${safeId(s.id)}`, "Boards…", () => {
           openOverlay({ mod: "daily-boards", kind: "dialog", frame: "none", width: 500, height: 580, props: { view: "sources", space: s.id } });
-        }, t).flex_none(),
+        }, t).flex_none()] : []),
         ...(destinations.length ? [this.button(`profile-space-move-${safeId(s.id)}`, "Move…", () => {
           openOverlay({ mod: "daily-side", kind: "dialog", frame: "none", width: 420, height: 420, props: { profileView: "settings", profile: selected.id, moveSpace: s.id } });
         }, t).flex_none()] : [])

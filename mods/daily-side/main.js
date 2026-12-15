@@ -13,7 +13,8 @@ import { doneBadge, rowLook, statusChip } from "./status.js";
 import { elsewhere, waitBadge, waitingByProfile, waitWords } from "./elsewhere.js";
 import { GroupPicker, dissolve, groupState, isUserKey, moveTab, openGroupPicker, pruneGroups, relay, undoGroups, updateGroups, userKey } from "./groups.js";
 import { AgentPulse, pulseOpen, togglePulse } from "./pulse.js";
-import { PANELS, panelOpen, togglePanel, SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, rememberWidth, toggleSidebar, toggleSidebarHidden, TITLEBAR_GAP } from "./sidebar.js";
+import { panels, panelOpen, togglePanel, SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, rememberWidth, toggleSidebar, toggleSidebarHidden, TITLEBAR_GAP } from "./sidebar.js";
+import { flag } from "./flags.js";
 
 // A tab's own name, else its title without the program prefix ("Pi-Bolt - ") or a leading index ("1 · ").
 const clean = (s) => [...new Set((s || "").replace(/^\s*\d+\s*[·.:]\s*/, "").split("›").map((x) => x.trim().replace(/^(Pi-Bolt|Pi Bolt|Bolt|Pi|Claude Code|Claude|Codex|Gemini|OpenCode)\s+[-–·:]\s+/i, "")).filter(Boolean))].join(" › ");
@@ -93,8 +94,8 @@ export default class DailySide extends View {
     else if (c === "toggle-sidebar") toggleSidebarHidden();
     else if (c === "toggle-agents") togglePulse();
     else if (c === "fold-sidebar") toggleSidebar();
-    else if (c === "toggle-files" || c === "toggle-changes" || c === "toggle-branch" || c === "toggle-inbox") this.togglePanel(c.slice(7));
-    else if (c === "open-capture" || c === "capture") openOverlay({ mod: "daily-inbox", kind: "dialog", frame: "none", width: 520, props: { view: "capture" } });
+    else if (c === "toggle-files" || c === "toggle-changes" || c === "toggle-branch" || c === "toggle-inbox" || c === "toggle-boards") this.togglePanel(c.slice(7));
+    else if ((c === "open-capture" || c === "capture") && flag("inbox")) openOverlay({ mod: "daily-inbox", kind: "dialog", frame: "none", width: 520, props: { view: "capture" } });
     else if (c === "branch-full") {
       // The Branch panel publishes its PR; this works even while the panel is hidden.
       const pr = shared("branch.current");
@@ -656,10 +657,10 @@ export default class DailySide extends View {
     const inbox = shared("inbox.summary") ?? { needs: 0, working: 0 };
     // Equal columns from the row's width, so a wrapped row lines up from the left.
     // At most two rows: panels that don't fit move into the More menu.
-    const inner = (this.favWidth ?? 0) - 6, count = PANELS.length + 1, cols = Math.max(1, Math.min(count, Math.floor((inner + 4) / 56)));
+    const list = panels(), inner = (this.favWidth ?? 0) - 6, count = list.length + 1, cols = Math.max(1, Math.min(count, Math.floor((inner + 4) / 56)));
     this.tileWidth = inner > 0 ? Math.floor((inner - 4 * (cols - 1)) / cols) : null;
-    const fit = narrow || !this.tileWidth || count <= 2 * cols ? PANELS.length : Math.max(0, 2 * cols - 1);
-    const shown = PANELS.slice(0, fit), extra = PANELS.slice(fit);
+    const fit = narrow || !this.tileWidth || count <= 2 * cols ? list.length : Math.max(0, 2 * cols - 1);
+    const shown = list.slice(0, fit), extra = list.slice(fit);
     const moreOn = Boolean(skillshare && !skillshare.hidden) || extra.some(p => panelOpen(p.id, root));
     const moreBadge = extra.some(p => p.id === "boards") ? needs : 0;
     const moreProps = { menu: "more", panels: extra.map(p => p.id) };
