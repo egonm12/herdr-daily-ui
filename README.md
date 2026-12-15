@@ -29,6 +29,15 @@ This repository has the same shape as a Herdr home folder (`~/.config/herdr-app`
 3. Run `herdr-app check ~/.config/herdr-app/mods/<name>` for each mod.
 4. Switch to it: `herdr-app do layout.switch --name daily`.
 
+## Feature flags
+
+Unfinished features ship switched off. Each one is a switch under Settings > Look ("Experimental: ..."), saved per machine in `settings.json` under `layouts.daily.flag_<id>`:
+
+- `flag_inbox`: the Inbox panel and capture with Cmd+I.
+- `flag_boards`: the Boards column.
+
+To add a flag, declare a `flag_<id>` switch with `"default": false` in `layouts/daily.json` (use `set.off` to hide its blocks), add it to `FLAGS` in `mods/daily-side/flags.js` and guard its entry points with `flag(id)`. `node --test tests/` checks that every flag ships off.
+
 ## Requirements and notes
 
 - Boards uses the `gh` CLI for pull requests. Jira issues use the `jira` CLI, run through [`fnox`](https://github.com/jdx/fnox) for the API token, and only for the site in the Jira CLI's own config. Set a space's sources under Spaces > Boards. For spaces without a Jira site, put a default in the untracked `mods/daily-boards/local.json`: `{ "jiraSite": "https://company.atlassian.net" }`.

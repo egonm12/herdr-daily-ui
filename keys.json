@@ -152,7 +152,7 @@
     "cmd-n": "daily-side.new-space",
     "cmd-shift-t": "daily-side.reopen-tab",
     "cmd-t": "daily-side.new-tab",
-    "cmd-shift-b": "layout.toggle:boards",
+    "cmd-shift-b": "daily-side.toggle-boards",
     "cmd-shift-f": "daily-side.toggle-files",
     "cmd-shift-c": "daily-side.toggle-changes",
     "cmd-shift-a": "daily-side.toggle-agents",

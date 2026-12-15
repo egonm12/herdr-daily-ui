@@ -6,6 +6,25 @@
     "dark": "daily-dark"
   },
   "options": {
+    "flag_inbox": {
+      "kind": "switch",
+      "label": "Experimental: Inbox",
+      "description": "Capture with Cmd+I and the Inbox panel. Still being worked on.",
+      "default": false
+    },
+    "flag_boards": {
+      "kind": "switch",
+      "label": "Experimental: Boards",
+      "description": "The column with your PRs and issues. Still being worked on.",
+      "default": false,
+      "set": {
+        "off": {
+          "boards": {
+            "hidden": true
+          }
+        }
+      }
+    },
     "panel_motion": {
       "kind": "switch",
       "label": "Animate panel reveals",
