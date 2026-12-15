@@ -547,16 +547,6 @@
         }
       ],
       "resizable": false
-    },
-    {
-      "id": "b9c4caf25e65b8c5e3d89bf47814e7b50",
-      "type": "block",
-      "content": {
-        "mod": "daily-session"
-      },
-      "size": {
-        "px": 320
-      }
     }
   ],
   "title": "Daily",
