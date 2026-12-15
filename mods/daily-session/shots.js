@@ -1,4 +1,4 @@
-import { exec, readTextFile, writeTextFile, home } from "herdr";
+import { exec, readTextFile, writeTextFile, home, appHome } from "herdr";
 
 export async function listShots(cwd) {
   const rootResult = await exec("git", ["rev-parse", "--show-toplevel"], { cwd });
@@ -16,6 +16,14 @@ export async function listShots(cwd) {
     const date = image.split("/").at(-1).match(/^(\d{4}-\d\d-\d\d-\d\d\d\d)/)?.[1] ?? null;
     shots.push({ image, title, session, keep, date, note: note.split(/^---\s*$/m).slice(2).join("\n").trim() });
   }
+  // image() only reads under the app folder, so link the project's shot folder there.
+  const key = folder.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const link = `data/daily-session/shots/${key}`;
+  if (shots.length) {
+    await exec("mkdir", ["-p", `${appHome()}/data/daily-session/shots`]);
+    await exec("ln", ["-sfn", folder, `${appHome()}/${link}`]);
+  }
+  for (const shot of shots) shot.thumb = `${link}/${shot.image.split("/").at(-1)}`;
   return { folder, shots: shots.sort((a, b) => b.image.localeCompare(a.image)) };
 }
 

@@ -118,7 +118,7 @@ export default class DailySession extends View {
           openOverlay({ mod: "daily-session", kind: "popup", width: 220, height: 130, props: { view: "shot-menu", shot, overlay: "daily-session-shot-menu" } });
           cx.notify();
         }).children([
-        div().w(78).h(52).rounded(5).overflow_hidden().cursor_pointer().on_click((_event, cx) => { this.openShot(shot); cx.stop_propagation(); }).child(image(shot.image).w_full().h_full()),
+        div().w(78).h(52).rounded(5).overflow_hidden().cursor_pointer().on_click((_event, cx) => { this.openShot(shot); cx.stop_propagation(); }).child(image(shot.thumb ?? shot.image).w_full().h_full()),
         v_flex().gap(3).children([div().text_size(12).text_color(t.foreground).child(shot.title),div().text_size(10).text_color(t.dim).child(shot.date ?? ""),div().text_size(11).text_color(t.muted).child(shot.note)]), div().flex_1(), div().text_size(11).text_color(t.accent).child(this.selected.includes(shot.image) ? "Geselecteerd" : "Selecteer")
       ]))
     ]);
@@ -138,10 +138,10 @@ export default class DailySession extends View {
 
   renderCompare(t, p) {
     const close = () => closeOverlay(p.overlay), [left, right] = p.shots;
-    const photo = shot => div().absolute().inset_0().child(image(shot.image).w_full().h_full());
+    const photo = shot => div().absolute().inset_0().child(image(shot.thumb ?? shot.image).w_full().h_full());
     return v_flex().id("daily-session-compare").size_full().p(12).gap(8).children([
       h_flex().items_center().gap(8).child(div().flex_1().text_size(12).child(`${left.title} · ${left.date ?? ""} / ${right.date ?? ""}`)).child(div().text_size(11).cursor_pointer().on_click((_e,cx)=>{p.shots.reverse();cx.notify();}).child("Wissel")),
-      div().id("compare-slider").relative().flex_1().min_h(0).overflow_hidden().rounded(6).children([photo(right),div().absolute().inset_0().w(`${this.slider ?? 50}%`).overflow_hidden().child(image(left.image).w_full().h_full()),div().absolute().top_0().bottom_0().left(`${this.slider ?? 50}%`).w(2).bg(t.accent)]).on_mouse_down("left",(_e,cx)=>{this.dragging=true;cx.notify();}).on_mouse_move((event,cx)=>{if(this.dragging){this.slider=Math.max(0,Math.min(100,event.local_position.x/event.bounds.size.width*100));cx.notify();}}).on_mouse_up("left",()=>{this.dragging=false;}),
+      div().id("compare-slider").relative().flex_1().min_h(0).overflow_hidden().rounded(6).children([photo(right),div().absolute().inset_0().w(`${this.slider ?? 50}%`).overflow_hidden().child(image(left.thumb ?? left.image).w_full().h_full()),div().absolute().top_0().bottom_0().left(`${this.slider ?? 50}%`).w(2).bg(t.accent)]).on_mouse_down("left",(_e,cx)=>{this.dragging=true;cx.notify();}).on_mouse_move((event,cx)=>{if(this.dragging){this.slider=Math.max(0,Math.min(100,event.local_position.x/event.bounds.size.width*100));cx.notify();}}).on_mouse_up("left",()=>{this.dragging=false;}),
       h_flex().justify_between().text_size(10).text_color(t.dim).children([div().child(left.date ?? "Voor"),div().child("← / →"),div().child(right.date ?? "Na")]), div().id("compare-keys").track_focus(this.focus ??= this.focus_handle()).on_key_down((event,cx)=>{if(event.keystroke==="left")this.slider=Math.max(0,(this.slider??50)-2);if(event.keystroke==="right")this.slider=Math.min(100,(this.slider??50)+2);if(event.keystroke==="escape")close();cx.notify();})
     ]);
   }
