@@ -94,7 +94,7 @@ export default class DailySide extends View {
     else if (c === "toggle-sidebar") toggleSidebarHidden();
     else if (c === "toggle-agents") togglePulse();
     else if (c === "fold-sidebar") toggleSidebar();
-    else if (c === "toggle-files" || c === "toggle-changes" || c === "toggle-branch" || c === "toggle-inbox" || c === "toggle-boards") this.togglePanel(c.slice(7));
+    else if (c === "toggle-files" || c === "toggle-changes" || c === "toggle-branch" || c === "toggle-inbox" || c === "toggle-boards" || c === "toggle-session") this.togglePanel(c.slice(7));
     else if ((c === "open-capture" || c === "capture") && flag("inbox")) openOverlay({ mod: "daily-inbox", kind: "dialog", frame: "none", width: 520, props: { view: "capture" } });
     else if (c === "branch-full") {
       // The Branch panel publishes its PR; this works even while the panel is hidden.

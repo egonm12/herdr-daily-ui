@@ -155,6 +155,7 @@
     "cmd-shift-b": "daily-side.toggle-boards",
     "cmd-shift-f": "daily-side.toggle-files",
     "cmd-shift-c": "daily-side.toggle-changes",
+    "cmd-shift-y": "daily-side.toggle-session",
     "cmd-shift-a": "daily-side.toggle-agents",
     "ctrl-tab": {
       "command": "mod.open",

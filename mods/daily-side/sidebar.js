@@ -78,6 +78,7 @@ export const PANELS = [
   { id: "boards", glyph: "layers", label: "Boards", key: "⇧⌘B", flag: "boards" },
   { id: "files", glyph: "folder", label: "Files", key: "⇧⌘F" },
   { id: "changes", glyph: "git-compare", label: "Changes", key: "⇧⌘C" },
+  { id: "session", glyph: "history", label: "Session", key: "⇧⌘Y" },
   { id: "branch", glyph: "git-branch", label: "Branch", key: "⇧⌘G" },
 ];
 
