@@ -1,17 +1,20 @@
 export const firstLine = value => String(value ?? "").split("\n")[0].trim();
 export const messageText = message => { const c = message?.content; if (typeof c === "string") return c.trim(); return (Array.isArray(c) ? c : []).filter(part => part?.type === "text").map(part => part.text ?? "").join("\n").trim(); };
 
+// The active path: follow parentId back from the newest message through
+// every entry type (custom and model entries sit in the chain too), keep
+// the messages and compactions.
 export function parseTranscript(raw) {
   const entries = raw.split("\n").filter(Boolean).flatMap(line => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
-  const messages = new Map(entries.filter(entry => entry.type === "message").map(entry => [entry.id, entry]));
+  const byId = new Map(entries.filter(entry => entry.id).map(entry => [entry.id, entry]));
   let current = [...entries].reverse().find(entry => entry.type === "message");
   const active = [], seen = new Set();
   while (current && !seen.has(current.id)) {
     seen.add(current.id);
-    active.push(current);
-    current = messages.get(current.parentId);
+    if (current.type === "message" || current.type === "compaction") active.push(current);
+    current = byId.get(current.parentId);
   }
   return { entries, active: active.reverse() };
 }

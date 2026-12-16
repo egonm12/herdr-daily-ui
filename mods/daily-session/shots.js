@@ -14,7 +14,8 @@ export async function listShots(cwd) {
     const session = note.match(/^session:\s*["']?(.+?)["']?\s*$/m)?.[1]?.trim() ?? null;
     const keep = /^keep:\s*true\s*$/m.test(note);
     const date = image.split("/").at(-1).match(/^(\d{4}-\d\d-\d\d-\d\d\d\d)/)?.[1] ?? null;
-    shots.push({ image, title, session, keep, date, note: note.split(/^---\s*$/m).slice(2).join("\n").trim() });
+    const time = date ? new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), +date.slice(11, 13), +date.slice(13, 15)).getTime() : 0;
+    shots.push({ image, title, session, keep, date, time, note: note.split(/^---\s*$/m).slice(2).join("\n").trim() });
   }
   // image() only reads under the app folder, so link the project's shot folder there.
   const key = folder.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");

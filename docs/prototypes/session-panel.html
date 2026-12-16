@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herdr daily: sessie-panel v4, richting B</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Tokens (DESIGN.md, strict) */
+:root{
+  --font:Geist,"SF Pro Text",-apple-system,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,monospace;
+  --canvas:#f5f2ed;--chrome:#ece8e1;--surface:#ffffff;
+  --fg:#1f1c17;--muted:#57514a;--dim:#6b645b;
+  --border:#3a2a101c;--input:#3a2a1030;--hover:#3a2a100f;--selected:#0b71691f;
+  --accent:#0b7169;--working:#975700;--blocked:#b9321c;--done:#2a5fcf;--idle:#a19a8f;
+  --t11:11px;--t12:12px;--t13:13px;--t15:15px;
+  --r4:4px;--r6:6px;--r8:8px;--r12:12px;--rfull:9999px;
+  --h28:28px;--h32:32px;--h34:34px;--h40:40px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);font-size:var(--t12);line-height:1.4;color:var(--fg);background:var(--canvas);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+ol,ul{list-style:none}
+[hidden]:not([hidden="until-found" i]){display:none !important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:var(--r4)}
+.ic{flex:none;display:block}
+.tab{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono)}
+.trunc{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Board: fits in 1900. Row 1: 3 x 360 + 596 + 3 x 16 = 1724, plus 2 x 24 padding = 1772 */
+.top{width:1900px;margin:0 auto;padding:24px 24px 16px;display:flex;flex-direction:column;gap:4px}
+.top h1{font-size:var(--t15);font-weight:600;letter-spacing:-.01em}
+.top p{font-size:var(--t12);color:var(--muted)}
+.board{width:1900px;margin:0 auto;padding:0 24px 40px;display:flex;flex-direction:column;gap:40px}
+.row{display:flex;gap:16px;align-items:flex-start}
+.col{width:360px;flex:none;display:flex;flex-direction:column;gap:8px}
+.col.peekcol{width:596px}
+.col.wide{width:736px}
+.pair{display:flex;gap:16px;align-items:flex-start}
+.caphd{display:flex;flex-direction:column}
+.cap{height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t12);color:var(--fg)}
+.cap b{width:20px;height:20px;flex:none;border-radius:var(--rfull);background:var(--fg);color:var(--surface);display:flex;align-items:center;justify-content:center;font-size:var(--t11);font-weight:600}
+.note{font-size:var(--t11);color:var(--muted);padding-left:28px;min-height:16px}
+
+/* Panel */
+.panel{width:360px;height:900px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r12);display:flex;flex-direction:column;overflow:hidden;position:relative;flex:none}
+.panel.half{height:446px}
+.pscroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column}
+.ph{padding:16px 16px 12px;display:flex;flex-direction:column;gap:4px;flex:none}
+.ph h2{font-size:var(--t13);font-weight:600;line-height:1.3}
+.ph .meta{font-size:var(--t11);color:var(--muted)}
+.sec{padding:12px 16px;display:flex;flex-direction:column;gap:4px;flex:none}
+.sec+.sec{border-top:1px solid var(--border)}
+.sh{height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t11);font-weight:600;color:var(--muted)}
+.sh>span{flex:1}
+.sh small{font-size:var(--t11);font-weight:400}
+
+/* Digest */
+.dg{background:var(--canvas);border-radius:var(--r8);padding:4px 8px 8px;display:flex;flex-direction:column}
+.dgh{height:var(--h32);display:flex;align-items:center;gap:8px;font-size:var(--t12);font-weight:600}
+.dgh .ic{color:var(--muted)}
+.dgh small{font-size:var(--t12);font-weight:400;color:var(--muted)}
+.live,.stl{min-height:var(--h28);display:flex;align-items:center;gap:8px;padding:0 4px;font-size:var(--t12);color:var(--muted);flex-wrap:wrap}
+.live b{font-weight:500;color:var(--fg)}
+.live .mono{color:var(--fg)}
+.dot{width:6px;height:6px;border-radius:var(--rfull);flex:none;background:currentColor}
+.dot.working{color:var(--working)}.dot.done{color:var(--done)}.dot.idle{color:var(--idle)}
+.spin{width:12px;height:12px;flex:none;border-radius:var(--rfull);border:1.5px solid var(--input);border-top-color:var(--working);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Digest rows: everything is new, so no tag. Title wraps, detail on a second line, time right */
+.douts{display:flex;flex-direction:column}
+.od{min-height:var(--h32);display:flex;align-items:flex-start;gap:8px;padding:7px 4px;border-radius:var(--r6)}
+.od:hover{background:var(--hover)}
+.od .ob{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.od .l1{display:block;font-size:var(--t12);line-height:18px;color:var(--fg);overflow-wrap:anywhere}
+.od .l1 .v{color:var(--muted)}
+.od .l1 .mono{font-size:var(--t12)}
+.od .l2{display:block;font-size:var(--t11);line-height:16px;color:var(--muted);overflow-wrap:anywhere}
+.od time{flex:none;font-size:var(--t11);line-height:18px;color:var(--muted)}
+
+/* Episode rows: verb leads, one line */
+.outs{display:flex;flex-direction:column}
+.o{height:var(--h32);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:var(--r6);min-width:0}
+.o:hover{background:var(--hover)}
+.o .v{flex:none;color:var(--muted)}
+.o .nm{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.o .nm.mono{flex:none;font-size:var(--t12)}
+.o .nm.solo{flex:1 1 0}
+.o .fd,.o .sb{flex:1 1 0;min-width:0;font-size:var(--t11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.o .fd{direction:rtl;text-align:left}
+.o time{flex:none;font-size:var(--t11);color:var(--muted);min-width:32px;text-align:right}
+.morebtn{height:var(--h32);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:var(--r6);font-size:var(--t12);font-weight:500;color:var(--fg)}
+.morebtn:hover{background:var(--hover)}
+.morebtn .ic{color:var(--muted)}
+
+/* Needs you: the only red */
+.nd{display:flex;flex-direction:column;gap:8px}
+.ndq{display:flex;align-items:flex-start;gap:8px}
+.ndq p{flex:1;min-width:0;font-size:var(--t12);color:var(--fg);padding-top:2px}
+.ndq p small{display:block;font-size:var(--t11);color:var(--muted)}
+.st-chip{height:20px;flex:none;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 7px;border-radius:var(--rfull);background:var(--blocked);color:var(--surface);font-size:var(--t11);font-weight:600;white-space:nowrap}
+.st-chip i{width:6px;height:6px;border-radius:var(--rfull);background:var(--surface);flex:none}
+.acts{display:flex;gap:8px}
+.btn{height:var(--h28);padding:0 12px;border-radius:var(--r6);font-size:var(--t12);font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.solid{background:var(--fg);color:var(--surface)}
+.btn.solid:hover{background:var(--muted)}
+.btn.ghost{border:1px solid var(--input);color:var(--fg)}
+.btn.ghost:hover{background:var(--hover)}
+
+/* Orientation: wraps to max 2 lines */
+.ori{display:flex;flex-direction:column}
+.orow{min-height:var(--h28);display:flex;align-items:flex-start;gap:8px;padding:6px 4px}
+.orow .ic{color:var(--muted);margin-top:1px}
+.orow .lab{width:64px;flex:none;font-size:var(--t11);line-height:16px;color:var(--muted)}
+.orow .val{flex:1;min-width:0;font-size:var(--t12);line-height:16px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+
+/* Episodes */
+.eps{display:flex;flex-direction:column;gap:2px}
+.ep{width:100%;height:var(--h40);display:flex;align-items:center;gap:8px;padding:0 4px;border-radius:var(--r6)}
+.ep:hover{background:var(--hover)}
+.ep[aria-expanded=true]{background:var(--hover)}
+.ep .ic{color:var(--muted)}
+.ep .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.ep .t{display:block;font-size:var(--t12);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep .m{display:block;font-size:var(--t11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.epb{margin:4px 0 8px 10px;padding-left:12px;border-left:1px solid var(--border);display:flex;flex-direction:column}
+.ptog{height:var(--h28);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:var(--r6);font-size:var(--t11);color:var(--muted);align-self:flex-start}
+.ptog:hover{background:var(--hover);color:var(--fg)}
+.prompts{display:flex;flex-direction:column;padding-left:4px}
+.prompts li{min-height:var(--h28);display:flex;gap:8px;align-items:baseline;padding:6px 0;font-size:var(--t12);color:var(--fg)}
+.prompts time{flex:none;width:32px;font-size:var(--t11);color:var(--muted)}
+.pause{height:var(--h28);display:flex;align-items:center;gap:8px;padding:0 4px;font-size:var(--t11);color:var(--muted)}
+.pause .ln{flex:1;height:1px;background:var(--border)}
+
+/* Screenshots: thumbnails hold a 320 x 200 render, scaled to fit */
+.shots{display:flex;gap:8px}
+.shot{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:4px}
+.thumb{display:block;position:relative;width:100%;aspect-ratio:16/10;border-radius:var(--r6);border:1px solid var(--border);overflow:hidden;background:var(--surface)}
+.shot .t{display:block;font-size:var(--t12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shot time{display:block;font-size:var(--t11);color:var(--muted)}
+
+.rv{position:absolute;left:0;top:0;width:320px;height:200px;transform-origin:0 0;transform:scale(var(--s,.49));background:var(--surface);display:flex;flex-direction:column;font-family:var(--font);color:var(--fg)}
+.rv .rt{height:28px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--canvas);border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)}
+.rv .rt b{color:var(--fg);font-weight:600}
+.rv .rt .sp{flex:1}
+.rv .lt{display:flex;gap:4px}.rv .lt i{width:7px;height:7px;border-radius:var(--rfull);background:var(--input)}
+.rv .rb{flex:1;min-height:0;padding:10px;display:flex;flex-direction:column;gap:8px}
+.rv .msg{display:flex;gap:8px}
+.rv .av{width:22px;height:22px;flex:none;border-radius:var(--r4);background:var(--chrome);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--muted)}
+.rv .msg b{font-size:11px;font-weight:600}
+.rv .msg small{font-size:10px;color:var(--muted);margin-left:4px}
+.rv .msg p{font-size:11px;line-height:1.4}
+.rv .comp{margin-top:auto;border:1px solid var(--input);border-radius:var(--r6);padding:8px;display:flex;flex-direction:column;gap:6px}
+.rv .comp p{font-size:11px;line-height:1.45}
+.rv .comp .tl{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted)}
+.rv .comp .tl span:first-child{flex:1}
+.rv .send{height:18px;padding:0 8px;border-radius:var(--r4);background:var(--fg);color:var(--surface);display:inline-flex;align-items:center;font-size:10px;font-weight:600}
+.rv label{display:block;font-size:10px;font-weight:600;color:var(--muted)}
+.rv .in{height:24px;border:1px solid var(--input);border-radius:var(--r4);padding:0 8px;display:flex;align-items:center;font-size:11px}
+.rv .in.err{border:1.5px solid var(--fg)}
+.rv .in .caret{width:1px;height:12px;background:var(--fg)}
+.rv .em{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--fg);font-weight:500}
+.rv .fld{display:flex;flex-direction:column;gap:4px}
+.rv .fbtn{align-self:flex-start;height:24px;padding:0 10px;border-radius:var(--r4);background:var(--fg);color:var(--surface);display:inline-flex;align-items:center;font-size:10px;font-weight:600}
+.rv .fbtn.off{background:var(--chrome);color:var(--muted)}
+.rv .toast{position:absolute;right:10px;top:36px;height:28px;padding:0 10px;border-radius:var(--r6);background:var(--fg);color:var(--surface);display:flex;align-items:center;gap:6px;font-size:10px;font-weight:500}
+.rv .toast .ic{color:var(--surface)}
+
+/* Compare view */
+.cmp{position:absolute;inset:0;background:var(--surface);display:flex;flex-direction:column;z-index:2}
+.cmph{height:var(--h40);flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--border)}
+.cmph b{flex:1;font-size:var(--t13);font-weight:600}
+.iconbtn{width:var(--h28);height:var(--h28);flex:none;display:flex;align-items:center;justify-content:center;border-radius:var(--r6);color:var(--muted)}
+.iconbtn:hover{background:var(--hover);color:var(--fg)}
+.cmpb{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+.sf{display:flex;flex-direction:column;gap:4px}
+.sf header{height:var(--h28);display:flex;align-items:center;justify-content:space-between;font-size:var(--t11);color:var(--muted)}
+.sf header b{font-size:var(--t12);color:var(--fg);font-weight:600}
+.diff{background:var(--canvas);border-radius:var(--r8);padding:4px 12px;display:flex;flex-direction:column}
+.diff li{height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t12);color:var(--fg)}
+.diff li .ic{color:var(--muted)}
+
+/* Empty and quiet */
+.fdi{color:var(--muted)}
+.pending{font-size:var(--t12);color:var(--muted);padding-top:8px}
+.empty{padding:24px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.empty .ic{color:var(--muted)}
+.empty b{font-size:var(--t12);font-weight:500}
+.empty p{font-size:var(--t12);color:var(--muted);max-width:260px}
+
+/* Sidebar + peek: card sits to the right of the sidebar, top aligned with the hovered row */
+.peekwrap{position:relative;width:596px;height:900px}
+.side{width:268px;height:900px;background:var(--chrome);border:1px solid var(--border);border-radius:var(--r12);display:flex;flex-direction:column;overflow:hidden}
+.lights{height:var(--h40);flex:none;display:flex;gap:8px;align-items:center;padding:0 14px}
+.lights i{width:12px;height:12px;border-radius:var(--rfull);background:var(--input)}
+.sbody{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;padding:0 12px}
+.shead{height:var(--h28);display:flex;align-items:center;gap:8px;padding:0 4px}
+.shead b{flex:1;font-size:var(--t13);font-weight:600}
+.kc{height:20px;padding:0 6px;display:inline-flex;align-items:center;border-radius:var(--r4);border:1px solid var(--input);font-size:var(--t11);color:var(--muted)}
+.cmd{height:var(--h32);display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:var(--r8);background:var(--hover);color:var(--muted);font-size:var(--t12)}
+.cmd span{flex:1}
+.tally{height:var(--h28);display:flex;align-items:center;gap:12px;padding:0 4px;font-size:var(--t11);color:var(--muted)}
+.tally b{color:var(--fg);font-weight:600}
+.alist{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column}
+.sp{height:var(--h28);flex:none;display:flex;align-items:flex-end;padding:0 8px 6px;font-size:var(--t11);font-weight:600;color:var(--muted)}
+.ar{height:var(--h28);flex:none;width:100%;display:flex;align-items:center;gap:8px;padding:0 4px 0 8px;border-radius:var(--r6);color:var(--muted)}
+.ar:hover,.ar.hov{background:var(--hover);color:var(--fg)}
+.ar.cur{background:var(--selected);color:var(--fg);font-weight:500}
+.ar .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--t12)}
+.ar .s{flex:none;display:flex;align-items:center;gap:6px;font-size:var(--t11);color:var(--muted)}
+
+.pc{position:absolute;left:276px;top:0;width:320px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r12);box-shadow:0 8px 24px var(--input),0 1px 2px var(--border);display:flex;flex-direction:column;z-index:3}
+.pc .notch{position:absolute;left:-8px;top:6px;display:block}
+.pc .notch path{fill:var(--surface);stroke:var(--border)}
+.pk{padding:8px 12px;display:flex;flex-direction:column;gap:4px}
+.pk+.pk{border-top:1px solid var(--border)}
+.pstat{min-height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t12);color:var(--muted)}
+.pq{font-size:var(--t12);color:var(--fg);padding-bottom:4px}
+.pkt{display:flex;flex-direction:column;gap:2px;padding:4px 0}
+.pkt b{font-size:var(--t13);font-weight:600}
+.pkt span{font-size:var(--t11);color:var(--muted)}
+.goal{min-height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t12)}
+.goal .ic{color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
+.oc{height:var(--h28);display:inline-flex;align-items:center;gap:6px;padding:0 8px;border-radius:var(--r4);background:var(--canvas);font-size:var(--t12);white-space:nowrap}
+.oc .ic{color:var(--muted)}
+.fresh{height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t11);color:var(--muted)}
+.fresh .ic{color:var(--muted)}
+.pkfoot{height:var(--h32);display:flex;align-items:center;gap:6px;font-size:var(--t11);color:var(--muted)}
+kbd{height:20px;padding:0 6px;display:inline-flex;align-items:center;border-radius:var(--r4);border:1px solid var(--input);background:var(--canvas);font:500 var(--t11) var(--font);color:var(--fg)}
+
+@media (prefers-reduced-motion:reduce){.spin{animation:none;border-top-color:var(--working)}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Sessie-panel v4: richting B, Terugkomen</h1>
+  <p>Vijf staten van hetzelfde panel, elk op echte grootte (360 × 900). Rood alleen in de chip "Wacht op jou".</p>
+</header>
+
+<main class="board">
+  <div class="row">
+    <section class="col"><div class="caphd"><div class="cap"><b>1</b>Terug na 5 minuten, agent wacht op jou</div><p class="note">Klik rij: opent bestand · Naar vraag: focust terminal · Esc: sluit</p></div><div class="panel" data-panel="p1"></div></section>
+    <section class="col"><div class="caphd"><div class="cap"><b>2</b>Terug na het weekend, 13 veranderingen ingekort tot 4</div><p class="note">+9 meer: toont alles · Klik rij: opent PR of Jira · Esc: sluit</p></div><div class="panel" data-panel="p2"></div></section>
+    <section class="col"><div class="caphd"><div class="cap"><b>3</b>Agent werkt nog, geen vraag aan jou</div><p class="note">Klik live-regel: volgt terminal · Klik episode: klapt open</p></div><div class="panel" data-panel="p3"></div></section>
+    <section class="col peekcol"><div class="caphd"><div class="cap"><b>5</b>Peek bij hover in de agentlijst, vóór het klikken</div><p class="note">Spatie: peek · Enter: naar agent · Esc: sluit</p></div>
+      <div class="peekwrap" id="peekwrap">
+        <aside class="side" id="side"></aside>
+        <div class="pc" id="pc" role="dialog" aria-label="Voorvertoning agent"></div>
+      </div>
+    </section>
+  </div>
+  <div class="row">
+    <section class="col wide"><div class="caphd"><div class="cap"><b>4</b>Nieuwe sessie zonder resultaten, en 3 dagen stil</div><p class="note">Naar agent: toont terminal · Sluit tab: vraagt eerst</p></div>
+      <div class="pair"><div class="panel half" data-panel="p4a"></div><div class="panel half" data-panel="p4b"></div></div>
+    </section>
+  </div>
+</main>
+
+<script>
+/* Icons: thin line, one family */
+const I = {
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  flag:'<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+  next:'<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  right:'<path d="m9 6 6 6-6 6"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',
+  compare:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
+  x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  filePlus:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/>',
+  fileEdit:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5"/><path d="m17.5 12.5 2 2L14 20h-2v-2z"/>',
+  clip:'<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h1a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h1"/>',
+  commit:'<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>',
+  pr:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3"/><path d="m14 4-2 2 2 2"/>',
+  inbox:'<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
+  minus:'<path d="M5 12h14"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  alert:'<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+};
+const ic = (n, s = 14) => `<svg class="ic od-icon" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const VERB = {
+  write:'Geschreven', edit:'Bewerkt', clip:'Op klembord', sent:'Verstuurd', commit:'Gecommit',
+  pr:'PR geopend', jira:'Jira', doc:'Doc gemaakt', shot:'Screenshot', link:'Link',
+};
+const isFile = k => k === 'write' || k === 'edit';
+
+/* Episode row: one line, folder truncates from the start */
+function outRow(o) {
+  let body;
+  if (isFile(o.k)) {
+    body = `<span class="nm mono">${esc(o.name)}</span><span class="fd" title="${esc(o.folder)}"><bdi dir="ltr">${esc(o.folder)}</bdi></span>`;
+  } else if (o.sub) {
+    body = `<span class="nm">${esc(o.name)}</span><span class="sb">${esc(o.sub)}</span>`;
+  } else {
+    body = `<span class="nm solo">${esc(o.name)}</span>`;
+  }
+  return `<li class="o"><span class="v">${VERB[o.k]}:</span>${body}<time class="tab">${o.at}</time></li>`;
+}
+/* Digest row: no tag, full title, detail on a second line only when there is one */
+function dRow(o) {
+  const file = isFile(o.k);
+  const detail = file ? '' : (o.sub || '');
+  const folder = file && o.folder ? ` <span class="fdi">${esc(o.folder)}</span>` : '';
+  return `<li class="od"><span class="ob"><span class="l1"><span class="v">${VERB[o.k]}:</span> <span class="${file ? 'mono' : ''}">${esc(o.name)}</span>${folder}</span>${detail ? `<span class="l2">${esc(detail)}</span>` : ''}</span><time class="tab">${o.at}</time></li>`;
+}
+function counts(outs) {
+  const n = k => outs.filter(o => k.includes(o.k)).length;
+  const parts = [];
+  const f = n(['write','edit']); if (f) parts.push(`${f} ${f === 1 ? 'bestand' : 'bestanden'}`);
+  const c = n(['clip']); if (c) parts.push(`${c} klembord`);
+  const s = n(['sent']); if (s) parts.push(`${s} verstuurd`);
+  const g = n(['commit']); if (g) parts.push(`${g} ${g === 1 ? 'commit' : 'commits'}`);
+  const p = n(['pr']); if (p) parts.push(`${p} PR`);
+  const sh = n(['shot']); if (sh) parts.push(`${sh} ${sh === 1 ? 'screenshot' : 'screenshots'}`);
+  const l = n(['jira','doc','link']); if (l) parts.push(`${l} ${l === 1 ? 'link' : 'links'}`);
+  return parts.join(' · ');
+}
+
+/* Session "Ontwikkelgesprek nudges": first run 13:41–13:59, pause 1u 7m, session 15:06–15:24 */
+const NUDGE_EPS = {
+  e3:{ title:'Nudges Noor en Timo klaar', from:'15:16', to:'15:24',
+    prompts:[['15:16','Screenshot van de nieuwe versie'],['15:17','Goed zo. Noor op mijn klembord'],['15:19','Doe Timo ook en werk daarna het coaching-overzicht van Lars bij']],
+    outs:[{k:'shot',name:'Nudge Noor na stemles',at:'15:16'},{k:'clip',name:'Nudge Noor',sub:'3 regels, in jouw toon',at:'15:17'},{k:'write',name:'timo.md',folder:'nudges/',at:'15:20'},{k:'clip',name:'Nudge Timo',sub:'3 regels, in jouw toon',at:'15:21'}]},
+  e2:{ title:'Voice-les toegevoegd aan stemprofiel', from:'15:11', to:'15:15',
+    prompts:[['15:11','Nu Noor, zelfde opzet'],['15:12','Dit klinkt niet als mij, te formeel'],['15:12','Maak een screenshot voor de vergelijking'],['15:13','Leg die les vast in mijn stemprofiel'],['15:14','Laat zien wat je hebt toegevoegd'],['15:15','Herschrijf Noor met de les']],
+    outs:[{k:'shot',name:'Nudge Noor, eerste versie',at:'15:12'},{k:'edit',name:'profile.md',folder:'~/.config/voice/',at:'15:14'}]},
+  e1:{ title:'Nudge Lars opgesteld en verstuurd', from:'15:06', to:'15:10',
+    prompts:[['15:06','Maak een nudge voor Lars over zijn afspraken'],['15:07','Toon hem eerst hier'],['15:08','Korter, en noem de demo van donderdag'],['15:09','Zet op mijn klembord'],['15:10','Ik heb hem verstuurd']],
+    outs:[{k:'clip',name:'Nudge Lars',sub:'4 regels, met demo donderdag',at:'15:09'},{k:'sent',name:'Nudge Lars',sub:'door jou bevestigd',at:'15:10'}]},
+  e0:{ title:'Nudge-modus gebouwd', from:'13:41', to:'13:59',
+    prompts:[['13:41','Bouw een nudge-modus voor de ontwikkelgesprek-skill'],['13:46','Lees de afspraken uit de laatste gesprekken mee'],['13:52','Pas de README van de tests aan voor de nieuwe modus'],['13:58','Nog niet committen, ik kijk er straks naar']],
+    outs:[{k:'write',name:'nudge.md',folder:'.agents/skills/ontwikkelgesprek/modes/',at:'13:48'},{k:'edit',name:'README.md',folder:'tests/',at:'13:55'}]},
+};
+
+/* Screenshot renders, drawn at 320 x 200 */
+const R = {
+  slackBefore:() => `<div class="rv"><div class="rt"><span class="lt"><i></i><i></i><i></i></span><b>Noor</b><span>direct bericht</span></div>
+    <div class="rb"><div class="msg"><span class="av">S</span><div><b>Noor</b><small>ma 10:14</small><p>Top, ik pak de reviews deze week op.</p></div></div>
+    <div class="comp"><p>Hoi Noor, we hadden afgesproken dat je de PR-reviews en de voorbereiding van je talk zou oppakken. Zou je mij kunnen laten weten hoe het daarmee staat? Alvast bedankt.</p><div class="tl"><span>Concept</span><span class="send">Versturen</span></div></div></div></div>`,
+  slackAfter:() => `<div class="rv"><div class="rt"><span class="lt"><i></i><i></i><i></i></span><b>Noor</b><span>direct bericht</span></div>
+    <div class="rb"><div class="msg"><span class="av">S</span><div><b>Noor</b><small>ma 10:14</small><p>Top, ik pak de reviews deze week op.</p></div></div>
+    <div class="comp"><p>Hé Noor, hoe staat het met de PR-reviews en je talk? Laat even weten of ik ergens mee kan helpen.</p><div class="tl"><span>Concept</span><span class="send">Versturen</span></div></div></div></div>`,
+  formError:() => `<div class="rv"><div class="rt"><span class="lt"><i></i><i></i><i></i></span><b>Mijn instellingen</b><span class="sp"></span><span>Profiel</span></div>
+    <div class="rb"><div class="fld"><label>Naam</label><div class="in err"><span class="caret"></span></div><div class="em">${ic('alert', 11)}Vul je naam in om op te slaan.</div></div>
+    <div class="fld"><label>E-mailadres</label><div class="in">sam@example.com</div></div><span class="fbtn off">Wijzigingen opslaan</span></div></div>`,
+  formSaved:() => `<div class="rv"><div class="rt"><span class="lt"><i></i><i></i><i></i></span><b>Mijn instellingen</b><span class="sp"></span><span>Profiel</span></div>
+    <div class="rb"><div class="fld"><label>Naam</label><div class="in">Sam Jansen</div></div>
+    <div class="fld"><label>E-mailadres</label><div class="in">sam@example.com</div></div><span class="fbtn">Wijzigingen opslaan</span></div>
+    <div class="toast">${ic('check', 11)}Je naam is bijgewerkt</div></div>`,
+};
+const NUDGE_SHOTS = {
+  a:{ label:'Nudge Noor, eerste versie', at:'15:12', r:'slackBefore' },
+  b:{ label:'Nudge Noor na stemles', at:'15:16', r:'slackAfter' },
+  diff:[['minus','Formele aanhef en afsluiting weg'],['minus','Van 3 zinnen naar 2'],['check','Les vastgelegd in profile.md']],
+};
+
+/* Session "ACME-2755 naam bewerken": vr 14:02–18:05, last look vr 17:10 */
+const WKD_TOP = [
+  {k:'pr',name:'#131 Naam bewerken in Mijn instellingen',at:'17:58'},
+  {k:'jira',name:'ACME-2755 naar Review',at:'18:01'},
+  {k:'doc',name:'Demo-script naam bewerken',sub:'docs.google.com',at:'18:05'},
+  {k:'commit',name:'4 commits op feature/naam-bewerken',at:'17:52'},
+];
+const WKD_MORE = [
+  {k:'write',name:'profile-name.component.ts',folder:'src/app/settings/profile/',at:'17:14'},
+  {k:'write',name:'profile-name.component.spec.ts',folder:'src/app/settings/profile/',at:'17:22'},
+  {k:'edit',name:'nl.json',folder:'src/assets/i18n/',at:'17:26'},
+  {k:'edit',name:'en.json',folder:'src/assets/i18n/',at:'17:27'},
+  {k:'shot',name:'Formulier met lege naam',at:'17:31'},
+  {k:'commit',name:'fix: lege naam weigeren',sub:'a41c2e9',at:'17:38'},
+  {k:'shot',name:'Melding na opslaan',at:'17:44'},
+  {k:'clip',name:'PR-beschrijving',sub:'12 regels',at:'17:56'},
+  {k:'link',name:'acme.atlassian.net',sub:'/browse/ACME-2334',at:'18:02'},
+];
+const WKD_EPS = {
+  w3:{ title:'PR #131 geopend en Jira bijgewerkt', from:'vr 17:46', to:'18:05',
+    prompts:[['17:46','Maak de PR klaar en zet ACME-2755 op review'],['17:55','Schrijf ook een kort demo-script in een Google Doc']],
+    outs:[...WKD_TOP, WKD_MORE[7], WKD_MORE[8]]},
+  w2:{ title:'Validatie lege naam en tests', from:'vr 16:12', to:'17:44',
+    prompts:[['16:12','Een lege naam mag niet opgeslagen worden'],['16:40','Schrijf er tests bij'],['17:05','Werk daarna door tot de PR klaar is, ik ben weg']],
+    outs:[WKD_MORE[1], WKD_MORE[4], WKD_MORE[5], WKD_MORE[6]]},
+  w1:{ title:'Naamveld in Mijn instellingen', from:'vr 14:02', to:'15:40',
+    prompts:[['14:02','Pak ACME-2755 op: naam bewerken in Mijn instellingen']],
+    outs:[WKD_MORE[0], WKD_MORE[2], WKD_MORE[3]]},
+};
+const WKD_SHOTS = {
+  a:{ label:'Formulier met lege naam', at:'vr 17:31', r:'formError' },
+  b:{ label:'Melding na opslaan', at:'vr 17:44', r:'formSaved' },
+  diff:[['check','Foutmelding verdwijnt na invullen'],['check','Opslaan bevestigd met melding']],
+};
+
+/* Builders */
+const head = (t, meta) => `<div class="ph"><h2>${esc(t)}</h2><span class="meta tab">${esc(meta)}</span></div>`;
+function orient(rows, title, note) {
+  return `<div class="sec">${title ? `<div class="sh"><span>${title}</span></div>` : ''}<div class="ori">${rows.map(([i, l, v]) =>
+    `<div class="orow">${ic(i)}<span class="lab">${l}</span><span class="val">${esc(v)}</span></div>`).join('')}</div>${note ? `<p class="pending">${note}</p>` : ''}</div>`;
+}
+function needs(q, since) {
+  return `<div class="nd"><div class="ndq"><span class="st-chip"><i></i>Wacht op jou</span><p>${esc(q)}<small class="tab">${since}</small></p></div>
+    <div class="acts"><button class="btn solid" type="button">Naar vraag</button><button class="btn ghost" type="button">Toon voorstel</button></div></div>`;
+}
+function digest({ since, lead = '', items = [], more = [], uid }) {
+  const moreHtml = more.length ? `<button class="morebtn" type="button" aria-expanded="false" aria-controls="${uid}-more" data-more="${more.length}">${ic('down')}<span>+${more.length} meer</span></button>
+    <ul class="douts" id="${uid}-more" hidden>${more.map(dRow).join('')}</ul>` : '';
+  return `<div class="dg"><div class="dgh">${ic('eye')}<span>Sinds je weg was</span><small class="tab">· ${since}</small></div>
+    ${lead}<ul class="douts">${items.map(dRow).join('')}</ul>${moreHtml}</div>`;
+}
+function episodes(list, open, uid) {
+  const rows = list.map(e => {
+    if (e.pause) return `<div class="pause"><span>Pauze ${e.pause}</span><span class="ln"></span></div>`;
+    const id = `${uid}-${e.id}`, isOpen = e.id === open;
+    return `<div><button class="ep" type="button" aria-expanded="${isOpen}" aria-controls="${id}">${ic(isOpen ? 'down' : 'right')}
+      <span class="tx"><span class="t">${esc(e.title)}</span><span class="m tab">${e.from}–${e.to} · ${counts(e.outs)}</span></span></button>
+      <div class="epb" id="${id}"${isOpen ? '' : ' hidden'}>
+        <ul class="outs">${e.outs.map(outRow).join('')}</ul>
+        <button class="ptog" type="button" aria-expanded="false" aria-controls="${id}-p">${ic('right', 12)}<span>${e.prompts.length} prompts tonen</span></button>
+        <ol class="prompts" id="${id}-p" hidden>${e.prompts.map(([t, s]) => `<li><time class="tab">${t}</time><span>${esc(s)}</span></li>`).join('')}</ol>
+      </div></div>`;
+  }).join('');
+  const total = list.filter(e => !e.pause).reduce((n, e) => n + e.prompts.length, 0);
+  return `<div class="sec"><div class="sh"><span>Eerder</span><small class="tab">${total} prompts</small></div><div class="eps">${rows}</div></div>`;
+}
+const ep = (src, id) => ({ id, ...src[id] });
+const thumb = s => `<span class="thumb" role="img" aria-label="Screenshot: ${esc(s.label)}">${R[s.r]()}</span>`;
+function shots(S) {
+  const one = s => `<div class="shot">${thumb(s)}<span class="t">${esc(s.label)}</span><time class="tab">${s.at}</time></div>`;
+  return `<div class="sec"><div class="sh"><span>Screenshots</span><button class="btn ghost" type="button" data-open-cmp>${ic('compare', 12)}Vergelijk</button></div>
+    <div class="shots">${one(S.a)}${one(S.b)}</div></div>`;
+}
+function cmpView(S) {
+  const full = (s, l) => `<div class="sf"><header><b>${l}</b><span class="tab">${s.at}</span></header>${thumb(s)}</div>`;
+  return `<div class="cmp" hidden data-cmp><div class="cmph"><b>Vergelijk screenshots</b><button class="iconbtn" type="button" data-close-cmp aria-label="Sluit vergelijking">${ic('x')}</button></div>
+    <div class="cmpb">${full(S.a, 'Voor')}${full(S.b, 'Na')}<ul class="diff">${S.diff.map(([i, t]) => `<li>${ic(i, 12)}${esc(t)}</li>`).join('')}</ul></div></div>`;
+}
+
+const P = {};
+/* Panel 1: back after 5 minutes, waits for you */
+P.p1 = `<div class="pscroll">
+  ${head('Ontwikkelgesprek nudges', 'Vault · gestart 13:41 · 18 prompts')}
+  <div class="sec">${digest({ since:'je keek om 15:19', items:[NUDGE_EPS.e3.outs[2], NUDGE_EPS.e3.outs[3]] })}</div>
+  <div class="sec">${needs('Akkoord op logupdate coaching-overzicht Lars?', 'gevraagd om 15:24')}</div>
+  ${orient([['target','Doel','Nudge-modus bouwen en afspraken van coachees opvolgen'],['flag','Stand','3 nudges klaar, die voor Lars is verstuurd'],['next','Volgende','Logupdate in coaching-overzicht Lars, na jouw akkoord']])}
+  ${episodes([ep(NUDGE_EPS,'e3'), ep(NUDGE_EPS,'e2'), ep(NUDGE_EPS,'e1'), {pause:'1u 7m'}, ep(NUDGE_EPS,'e0')], 'e1', 'p1')}
+  ${shots(NUDGE_SHOTS)}
+</div>${cmpView(NUDGE_SHOTS)}`;
+
+/* Panel 2: back after a weekend, capped */
+P.p2 = `<div class="pscroll">
+  ${head('ACME-2755 naam bewerken', 'customer-portal · gestart vr 14:02 · 23 prompts')}
+  <div class="sec">${digest({ since:'je keek vr om 17:10', uid:'p2',
+      lead:`<div class="stl"><span class="dot done"></span><span>Klaar sinds vr 18:05 · 13 resultaten</span></div>`,
+      items:WKD_TOP, more:WKD_MORE })}</div>
+  ${orient([['target','Doel','Gebruiker past zelf zijn naam aan in Mijn instellingen'],['flag','Stand','PR #131 staat open en wacht op review'],['next','Volgende','Review van Lars verwerken en demo voorbereiden']])}
+  ${episodes([ep(WKD_EPS,'w3'), ep(WKD_EPS,'w2'), ep(WKD_EPS,'w1')], null, 'p2')}
+  ${shots(WKD_SHOTS)}
+</div>${cmpView(WKD_SHOTS)}`;
+
+/* Panel 3: agent still working (moment: 15:20) */
+P.p3 = `<div class="pscroll">
+  ${head('Ontwikkelgesprek nudges', 'Vault · gestart 13:41 · 18 prompts')}
+  <div class="sec">${digest({ since:'je keek om 15:15',
+      lead:`<div class="live"><span class="spin" aria-hidden="true"></span><b>Werkt nu:</b><span>schrijft</span><span class="mono">nudges/timo.md</span><span class="tab" data-live="40">· 40 s</span></div>`,
+      items:[NUDGE_EPS.e3.outs[0], NUDGE_EPS.e3.outs[1]] })}</div>
+  ${orient([['target','Doel','Nudge-modus bouwen en afspraken van coachees opvolgen'],['flag','Stand','Noor klaar en op je klembord, Timo in de maak'],['next','Volgende','Coaching-overzicht van Lars bijwerken']])}
+  ${episodes([ep(NUDGE_EPS,'e2'), ep(NUDGE_EPS,'e1'), {pause:'1u 7m'}, ep(NUDGE_EPS,'e0')], 'e0', 'p3')}
+  ${shots(NUDGE_SHOTS)}
+</div>${cmpView(NUDGE_SHOTS)}`;
+
+/* Panel 4a: new session, no outcomes */
+P.p4a = `<div class="pscroll">
+  ${head('Bestuivers-gat detector', 'garden-app · gestart 15:31 · 1 prompt')}
+  <div class="sec"><div class="stl"><span class="dot working"></span><span>Werkt · leest de bloei-gat producer als voorbeeld</span></div></div>
+  ${orient([['target','Vraag','Bouw een detector voor bestuivers-gaten in de tuin (garden-app-is6f)']], '', 'Doel, stand en volgende stap verschijnen na 3 prompts.')}
+  <div class="sec"><div class="empty">${ic('inbox', 20)}<b>Nog geen resultaten</b><p>Bestanden, commits en klembord verschijnen hier zodra de agent iets schrijft of verstuurt.</p></div></div>
+</div>`;
+
+/* Panel 4b: quiet for 3 days */
+P.p4b = `<div class="pscroll">
+  ${head('Bevolkingsregister Venlo', 'genealogy · gestart do 10:12 · 9 prompts')}
+  <div class="sec"><div class="stl"><span class="dot idle"></span><span>3 dagen stil · laatst actief do 11:48</span></div></div>
+  ${orient([['target','Doel','Gezin van I123 terugvinden in het bevolkingsregister van Venlo'],['flag','Stand','Twee inschrijvingen gevonden, 1850 en 1862']])}
+  <div class="sec"><div class="sh"><span>Laatste resultaten</span></div>
+    <ul class="outs">${outRow({k:'write',name:'I123-venlo.md',folder:'research/persons/I123/',at:'11:46'})}${outRow({k:'link',name:'archieven.nl',sub:'/mais/1850-venlo-bevolking',at:'11:48'})}</ul>
+    <div class="acts" style="padding-top:8px"><button class="btn ghost" type="button">Naar agent</button><button class="btn ghost" type="button">Sluit tab</button></div>
+  </div>
+</div>`;
+
+document.querySelectorAll('[data-panel]').forEach(el => { el.innerHTML = P[el.dataset.panel]; });
+
+/* Fit 320 x 200 renders to their frame */
+function fitThumbs(root = document) {
+  root.querySelectorAll('.thumb').forEach(t => {
+    const w = t.clientWidth;
+    if (w) t.querySelector('.rv').style.setProperty('--s', (w / 320).toFixed(4));
+  });
+}
+fitThumbs();
+if (document.fonts) document.fonts.ready.then(() => fitThumbs());
+
+/* Live seconds counter (panel 3) */
+const live = document.querySelector('[data-live]');
+if (live) {
+  let s = Number(live.dataset.live);
+  setInterval(() => { s += 1; live.textContent = s < 60 ? `· ${s} s` : `· ${Math.floor(s / 60)} min ${s % 60} s`; }, 1000);
+}
+
+/* Sidebar for the peek */
+const AGENTS = [
+  ['Vault', [['Ontwikkelgesprek nudges','needs','','nudges'],['Weekplanning','done'],['Stemprofiel bijwerken','idle','1u','stem'],['Inbox triage','idle','2u']]],
+  ['customer-portal', [['ACME-2755 naam bewerken','done','','',true],['PR #131 review','done','','pr131'],['Instellingen-hub panelen','working'],['Token intrekken copy','idle','1u']]],
+  ['herdr', [['Sessie-panel mod','working','','panelmod'],['Layout JSON schema','done'],['Profielen v3','idle','4u']]],
+  ['garden-app', [['Bloei-gat producer fix','needs','','bloei'],['Bestuivers-gat detector','working'],['Insights feed tests','idle','40m']]],
+  ['genealogy', [['Onderzoek I123','working'],['Bevolkingsregister Venlo','idle','3d'],['Levensboek deel II','done']]],
+  ['northwind', [['Incident guide Acme','working'],['Tech retro','idle','2u'],['Billable review','done']]],
+  ['dotfiles', [['fnox secrets opschonen','idle','5u'],['Ghostty thema','done']]],
+];
+function stat(s, t) {
+  if (s === 'needs') return `<span class="st-chip"><i></i>Wacht op jou</span>`;
+  if (s === 'working') return `<span class="s"><span class="dot working"></span>bezig</span>`;
+  if (s === 'done') return `<span class="s"><span class="dot done"></span>klaar</span>`;
+  return `<span class="s tab"><span class="dot idle"></span>${t}</span>`;
+}
+document.getElementById('side').innerHTML = `<div class="lights"><i></i><i></i><i></i></div>
+  <div class="sbody">
+    <div class="shead"><b>Agents</b><span class="kc tab">25</span></div>
+    <div class="cmd">${ic('search', 13)}<span>Zoek agent of space</span><span class="kc">⌘K</span></div>
+    <div class="tally"><span><b class="tab">2</b> wachten</span><span><b class="tab">6</b> bezig</span><span><b class="tab">7</b> klaar</span><span><b class="tab">10</b> stil</span></div>
+    <div class="alist">${AGENTS.map(([sp, list]) => `<div class="sp">${esc(sp)}</div>` + list.map(([n, s, t, key, cur]) =>
+      `<button type="button" class="ar${cur ? ' cur' : ''}"${key ? ` data-peek="${key}" aria-haspopup="dialog"` : ''}><span class="n">${esc(n)}</span>${stat(s, t)}</button>`).join('')).join('')}</div>
+  </div>`;
+
+/* Peek data: one status line that matches the agent */
+const PEEK = {
+  nudges:{ st:'needs', since:'sinds 15:24', q:'Akkoord op logupdate coaching-overzicht Lars?',
+    title:'Ontwikkelgesprek nudges', meta:'Vault · gestart 13:41 · 18 prompts', goal:'Nudge-modus bouwen, afspraken opvolgen',
+    chips:[['filePlus','nudge.md',true],['clip','3× op klembord'],['fileEdit','Stemprofiel']], fresh:'2 nieuw sinds 15:19' },
+  stem:{ st:'idle', line:'Stil sinds 14:21', title:'Stemprofiel bijwerken', meta:'Vault · 13:58–14:21 · 5 prompts',
+    goal:'Stemlessen van deze week in profile.md zetten', chips:[['fileEdit','profile.md',true]], fresh:'Niets nieuw sinds 14:30' },
+  pr131:{ st:'done', line:'Klaar · 6 min geleden', title:'PR #131 review', meta:'customer-portal · 14:48–15:18 · 4 prompts',
+    goal:'Review van naam bewerken in customer-portal', chips:[['pr','Review op #131'],['clip','Samenvatting op klembord']], fresh:'1 nieuw sinds 15:02' },
+  panelmod:{ st:'working', line:'Werkt · 2 min geleden: schrijft panel.js', title:'Sessie-panel mod', meta:'herdr · 14:20–nu · 11 prompts',
+    goal:'Sessie-panel als mod in de daily layout', chips:[['filePlus','panel.js',true],['fileEdit','daily.json',true],['commit','2 commits']], fresh:'3 nieuw sinds 14:50' },
+  bloei:{ st:'needs', since:'sinds 15:12', q:'Mag de test-fixture voor januari worden aangepast?',
+    title:'Bloei-gat producer fix', meta:'garden-app · 14:31–15:12 · 7 prompts', goal:'Lege maanden in bloei-gat producer fixen',
+    chips:[['fileEdit','producer.ts',true],['commit','a41c2e9']], fresh:'Niets nieuw sinds 15:10' },
+};
+const notch = `<svg class="notch" width="9" height="16" viewBox="0 0 9 16" aria-hidden="true"><path d="M9 0 1 8l8 8"/></svg>`;
+function peekHTML(d) {
+  const status = d.st === 'needs'
+    ? `<div class="pstat"><span class="st-chip"><i></i>Wacht op jou</span><span class="tab">${esc(d.since)}</span></div><p class="pq">${esc(d.q)}</p>`
+    : `<div class="pstat"><span class="dot ${d.st}"></span><span class="trunc">${esc(d.line)}</span></div>`;
+  return `${notch}
+    <div class="pk">
+      ${status}
+      <div class="pkt"><b>${esc(d.title)}</b><span class="tab">${esc(d.meta)}</span></div>
+      <div class="goal">${ic('target')}<span class="trunc">${esc(d.goal)}</span></div>
+    </div>
+    <div class="pk">
+      <div class="chips">${d.chips.slice(0, 3).map(([i, t, m]) => `<span class="oc${m ? ' mono' : ''}">${ic(i, 12)}${esc(t)}</span>`).join('')}</div>
+      <div class="fresh">${ic('eye', 12)}<span>${esc(d.fresh)}</span></div>
+    </div>
+    <div class="pk"><div class="pkfoot"><kbd>Spatie</kbd><span>peek</span><kbd>Enter</kbd><span>naar agent</span><kbd>Esc</kbd><span>sluit</span></div></div>`;
+}
+const wrap = document.getElementById('peekwrap'), pc = document.getElementById('pc');
+function showPeek(row) {
+  const d = PEEK[row.dataset.peek];
+  if (!d) return;
+  document.querySelectorAll('.ar.hov').forEach(r => r.classList.remove('hov'));
+  row.classList.add('hov');
+  pc.innerHTML = peekHTML(d);
+  pc.hidden = false;
+  const wr = wrap.getBoundingClientRect(), rr = row.getBoundingClientRect();
+  const rowTop = rr.top - wr.top, h = pc.offsetHeight;
+  const top = Math.max(0, Math.min(rowTop, wrap.offsetHeight - h));
+  pc.style.top = `${top}px`;
+  pc.querySelector('.notch').style.top = `${rowTop - top + 6}px`;
+}
+function hidePeek() { pc.hidden = true; document.querySelectorAll('.ar.hov').forEach(r => r.classList.remove('hov')); }
+const side = document.getElementById('side');
+side.addEventListener('mouseover', ev => { const r = ev.target.closest('[data-peek]'); if (r) showPeek(r); });
+side.addEventListener('keydown', ev => {
+  const r = ev.target.closest('.ar');
+  if (!r) return;
+  if (ev.key === ' ') {
+    ev.preventDefault();
+    if (!r.dataset.peek) return;
+    if (!pc.hidden && r.classList.contains('hov')) hidePeek(); else showPeek(r);
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    document.querySelectorAll('.ar.cur').forEach(x => x.classList.remove('cur'));
+    r.classList.add('cur');
+    hidePeek();
+  }
+});
+showPeek(document.querySelector('[data-peek="nudges"]'));
+
+/* Disclosures, "+N meer", compare view */
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('[aria-controls],[data-open-cmp],[data-close-cmp]');
+  if (!t) return;
+  if (t.hasAttribute('aria-controls')) {
+    const box = document.getElementById(t.getAttribute('aria-controls'));
+    if (!box) return;
+    const open = t.getAttribute('aria-expanded') === 'true';
+    t.setAttribute('aria-expanded', String(!open));
+    box.hidden = open;
+    const chev = t.querySelector('.ic');
+    if (t.dataset.more) {
+      t.querySelector('span').textContent = open ? `+${t.dataset.more} meer` : 'Minder tonen';
+      if (chev) chev.outerHTML = ic(open ? 'down' : 'minus');
+    } else if (chev) {
+      chev.outerHTML = ic(open ? 'right' : 'down', t.classList.contains('ptog') ? 12 : 14);
+      if (t.classList.contains('ptog')) {
+        const n = box.children.length;
+        t.querySelector('span').textContent = open ? `${n} prompts tonen` : `${n} prompts verbergen`;
+      }
+    }
+    return;
+  }
+  const panel = t.closest('.panel');
+  if (!panel) return;
+  const cmp = panel.querySelector('[data-cmp]');
+  if (t.hasAttribute('data-open-cmp')) {
+    cmp.hidden = false; panel._opener = t;
+    fitThumbs(cmp);
+    cmp.querySelector('[data-close-cmp]').focus();
+  } else {
+    cmp.hidden = true;
+    if (panel._opener && panel._opener.isConnected) panel._opener.focus();
+  }
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape') return;
+  document.querySelectorAll('[data-cmp]:not([hidden])').forEach(c => {
+    c.hidden = true;
+    const p = c.closest('.panel');
+    if (p._opener) p._opener.focus();
+  });
+  if (!pc.hidden) hidePeek();
+});
+</script>
+</body>
+</html>
