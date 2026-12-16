@@ -1,5 +1,6 @@
 {
   "place": "none",
   "title": "Image",
+  "overlay": { "kind": "dialog", "width": 0.9, "height": 0.9 },
   "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|bmp|tiff?|ico|svg)$" }]
 }
