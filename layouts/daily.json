@@ -387,7 +387,9 @@
                           "type": "block",
                           "content": {
                             "mod": "daily-session",
-                            "props": { "bare": true }
+                            "props": {
+                              "bare": true
+                            }
                           }
                         },
                         {
@@ -565,6 +567,7 @@
     16
   ],
   "link_handlers": [
+    "daily-image-view",
     "editor-links"
   ]
 }
