@@ -91,8 +91,11 @@ export function formatShortcut(keys, mac) {
   }).join(", ");
 }
 
+// Icons this mod adds itself; the rest come from the shipped workspace-chrome set.
+const OWN_ICONS = new Set(["history"]);
 export function icon(name, size) {
-  return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+  const folder = OWN_ICONS.has(name) ? "daily-side" : "workspace-chrome";
+  return svg(`mods/${folder}/${name}.svg`).size(size).flex_none();
 }
 
 // The popup height for a menu, measured from the same item list the menu draws:
