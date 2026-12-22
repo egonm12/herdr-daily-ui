@@ -653,42 +653,51 @@ export default class DailySide extends View {
       .child(div().flex_none().text_size(11).text_color(t.dim).child("⇧⌘P"));
   }
   togglePanel(id) { togglePanel(id); }
-  // Arc's favourites: shortcuts for the panels around the terminals.
-  favorites(t, well, wellHover, narrow = false) {
+  favorites(t, narrow = false) {
     const root = layout(), skillshare = findNode(root, "skillshare-panel");
     const badge = shared("boards.profile-needs");
     const needs = badge?.profile === activeProfile() ? badge.count : 0;
     const inbox = shared("inbox.summary") ?? { needs: 0, working: 0 };
-    // Equal columns from the row's width, so a wrapped row lines up from the left.
-    // At most two rows: panels that don't fit move into the More menu.
-    const list = panels(), inner = (this.favWidth ?? 0) - 6, count = list.length + 1, cols = Math.max(1, Math.min(count, Math.floor((inner + 4) / 56)));
-    this.tileWidth = inner > 0 ? Math.floor((inner - 4 * (cols - 1)) / cols) : null;
-    const fit = narrow || !this.tileWidth || count <= 2 * cols ? list.length : Math.max(0, 2 * cols - 1);
+    const count = id => id === "boards" ? needs : id === "inbox" ? inbox.needs : 0;
+    const list = panels();
+    const primary = p => p.id === "inbox" || p.id === "boards";
+    // Reserve More, 2px gaps and up to two 1px separators with their gaps.
+    const fit = narrow || !this.favWidth ? list.length : Math.max(0, Math.floor((this.favWidth - 34) / 30));
     const shown = list.slice(0, fit), extra = list.slice(fit);
-    const moreOn = Boolean(skillshare && !skillshare.hidden) || extra.some(p => panelOpen(p.id, root));
-    const moreBadge = extra.some(p => p.id === "boards") ? needs : 0;
     const moreProps = { menu: "more", panels: extra.map(p => p.id) };
-    return (narrow ? v_flex().items_center().p(2).gap(2) : h_flex().id("fav-row").flex_wrap().mt(5).mb(6).p(3).gap(4)
-      .on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - (this.favWidth ?? 0)) >= 1) { this.favWidth = w; cx.notify(); } })).rounded(8).bg(well).flex_none()
-      .when(narrow, e => e.child(this.tile(t, "fav-search", "search", "Run a command · ⇧⌘P", false, wellHover, () => run("app.palette"), 0, true)))
-      .children(shown.map(p => this.tile(t, `fav-${p.id}`, p.glyph, `${p.label} · ${p.key}`, panelOpen(p.id, root), wellHover, () => this.togglePanel(p.id), p.id === "boards" ? needs : p.id === "inbox" ? inbox.needs : 0, narrow)))
-      .child(this.tile(t, "fav-more", "more", "More panels and settings", moreOn, wellHover, () => openOverlay({ mod: "daily-side", kind: "popup", width: 220, height: menuHeight(moreProps), props: moreProps }), moreBadge, narrow));
+    const hiddenOpen = (skillshare && !skillshare.hidden) || extra.some(p => panelOpen(p.id, root));
+    const bar = narrow ? v_flex().items_center().p(2).gap(2)
+      : h_flex().id("fav-row").items_center().mt(5).mb(6).gap(2)
+        .on_size_change((size, cx) => {
+          const width = size.width / (settings().zoom || 1);
+          if (Math.abs(width - (this.favWidth ?? 0)) >= 1) { this.favWidth = width; cx.notify(); }
+        });
+    const divider = () => div().flex_none().w(1).h(14).bg(t.border);
+    if (narrow) bar.child(this.tile(t, "search", "search", "Run a command · ⇧⌘P", false, () => run("app.palette"), true));
+    for (const [i, p] of shown.entries()) {
+      if (!narrow && i && primary(shown[i - 1]) !== primary(p)) bar.child(divider());
+      bar.child(this.tile(t, p.id, p.glyph, `${p.label} · ${p.key}`, panelOpen(p.id, root),
+        () => this.togglePanel(p.id), narrow, count(p.id), p.id === "inbox" && inbox.working));
+    }
+    if (!narrow && shown.length) bar.child(divider());
+    return bar.flex_none().child(this.tile(t, "more", "more", "More panels and settings", false,
+      () => openOverlay({ mod: "daily-side", kind: "popup", width: 220, height: menuHeight(moreProps), props: moreProps }),
+      narrow, extra.reduce((n, p) => n + count(p.id), 0), 0, hiddenOpen));
   }
-  tile(t, id, glyph, label, on, wellHover, action, badge = 0, narrow = false) {
-    const working = glyph === "inbox" ? (shared("inbox.summary")?.working ?? 0) : 0;
-    const hint = working > 0 ? `${label}\n${working} ${working === 1 ? "item" : "items"} processing` : label;
-    return v_flex().id(id).when(narrow, e => e.size(32).flex_none()).when(!narrow, e => (this.tileWidth ? e.w(this.tileWidth).flex_none() : e.flex_1().min_w(52)).h(44).gap(2)).items_center().justify_center().rounded(6).relative()
-      .when(on, e => e.bg(wellHover).border(1).border_color(t.border)).text_color(on ? t.foreground : t.muted)
-      .hover(e => e.bg(wellHover).text_color(t.foreground)).cursor_pointer().tooltip(hint)
+  tile(t, id, glyph, label, on, action, narrow, needs = 0, working = 0, hiddenOpen = false) {
+    const hint = [label, needs && `${needs} waiting for you`, working && `${working} processing`,
+      hiddenOpen && "Panel open"].filter(Boolean).join("\n");
+    return h_flex().id(`fav-${id}`).h(narrow ? 32 : 28)
+      .when(narrow, e => e.w(32).flex_none()).when(!narrow, e => e.flex_1().min_w(28))
+      .items_center().justify_center().rounded(6).relative()
+      .when(on, e => e.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+      .hover(e => e.bg(on ? t.selected : t.hover).text_color(t.foreground)).cursor_pointer().tooltip(hint)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action)
-      .child(glyph === "more" ? svg("mods/daily-side/more.svg").size(16).flex_none() : glyph === "inbox"
-        ? div().size(16).flex_none().relative().child(svg("mods/daily-side/inbox.svg").size(16))
-          .when(working > 0, e => e.child(div().id("inbox-activity").absolute().bottom(0).right(0).size(7)
-            .rounded_full().bg(t.working).loop("opacity", { from: 0.45, to: 1, period: 1600 })))
-        : icon(glyph, 16))
-      .when(!narrow, e => e.child(div().text_size(10).font_medium().child(label.split(" · ")[0].replace("More panels and settings", "More"))))
-      .when(badge > 0 && narrow, e => e.child(div().absolute().top(3).right(3).size(7).rounded_full().bg(t.blocked)))
-      .when(badge > 0 && !narrow, e => e.child(h_flex().absolute().top(4).right(6).h(16).min_w(16).px(4).rounded(8).items_center().justify_center().bg(t.blocked).text_color(t.background).text_size(10).font_semibold().child(String(badge))));
+      .child(glyph === "more" || glyph === "inbox" ? svg(`mods/daily-side/${glyph}.svg`).size(16).flex_none() : icon(glyph, 16))
+      .when(Boolean(needs || hiddenOpen), e => e.child(div().absolute().top(1).right(1).size(6)
+        .rounded_full().bg(needs ? t.blocked : t.accent)))
+      .when(working > 0, e => e.child(div().id("inbox-activity").absolute().bottom(1).right(1).size(6)
+        .rounded_full().bg(t.working).loop("opacity", { from: 0.45, to: 1, period: 1600 })));
   }
   tabRows(t, shown, ps, ag, narrow = false) {
     const tabs = shown?.tabs ?? [], pinned = new Set(shared("tabs.pinned") ?? []);
@@ -1003,11 +1012,11 @@ export default class DailySide extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(shown?.name ?? "No space"))
           .when(slot > 0 && slot <= 9, row => row.child(keycap(slot, true, "⌃"))))
         .child(this.commandField(t, this.workspace(shown, ps), well, wellHover))
-        .child(this.favorites(t, well, wellHover))
+        .child(this.favorites(t))
         .child(spaceToggle).child(list).child(div().h(1).flex_none().bg(t.border))))
       .when(Boolean(blockedOther) && !narrow && !pulseOpen(), e => e.child(h_flex().h(32).flex_none().items_center().gap(8).px(8).rounded(8).border(1).border_color(`${t.blocked}66`).bg(`${t.blocked}14`).text_color(t.blocked).cursor_pointer()
         .on_click(() => run("pane.focus", {terminal:blockedOther.address})).child(div().size(6).flex_none().rounded_full().bg(t.blocked)).child(div().flex_1().truncate().text_size(12).child(`${blockedOther.space_name} needs you`)).child(keycap("J"))))
-      .when(narrow, e => e.items_center().child(this.favorites(t, well, wellHover, true)).children(dotSpaces.map(s => {
+      .when(narrow, e => e.items_center().child(this.favorites(t, true)).children(dotSpaces.map(s => {
         const here = ag.filter(a => a.space === s.id), mark = color(t,s.id);
         const blocked = here.some(a => a.status === "blocked" && this.needs(a)), done = !blocked && here.some(a => a.status === "done");
         const waiting = blocked || done, dot = blocked ? t.blocked : t.done;
