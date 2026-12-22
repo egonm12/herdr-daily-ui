@@ -36,7 +36,7 @@ export function buildEpisodes(turns, outcomes, summaryEpisodes = []) {
       start: from,
       end: at(lastOwn?.timestamp) || from,
       prompts: own,
-      outcomes: outcomes.filter(item => at(item.timestamp) >= from && at(item.timestamp) < until),
+      outcomes: dedupeFiles(outcomes.filter(item => at(item.timestamp) >= from && at(item.timestamp) < until)),
     };
   });
 
@@ -46,6 +46,20 @@ export function buildEpisodes(turns, outcomes, summaryEpisodes = []) {
     if (gap >= PAUSE) episodes[i].pauseBefore = gap;
   }
   return episodes;
+}
+
+// A file edited several times in one episode shows once, at its last edit,
+// with "Geschreven" winning over "Bewerkt".
+function dedupeFiles(items) {
+  const last = new Map();
+  items.forEach((item, i) => { if (item.kind === "file") last.set(item.folder + item.name, i); });
+  const wrote = new Set(items.filter(item => item.kind === "file" && item.label === "Geschreven:").map(item => item.folder + item.name));
+  return items.flatMap((item, i) => {
+    if (item.kind !== "file") return [item];
+    const key = item.folder + item.name;
+    if (last.get(key) !== i) return [];
+    return [wrote.has(key) ? { ...item, label: "Geschreven:" } : item];
+  });
 }
 
 // "1 bestand · 2 klembord · 1 screenshot"
