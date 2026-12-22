@@ -1,5 +1,6 @@
 {
   "id": "root",
+  "toast": "daily-toast",
   "options": {
     "flag_inbox": {
       "kind": "switch",
