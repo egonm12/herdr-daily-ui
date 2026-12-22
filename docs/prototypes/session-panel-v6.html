@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herdr daily: sessie-panel v6, links</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Tokens (DESIGN.md, strict), same as v5. dim #6b645b: 5.8:1 on the white panel, 5.2:1 on canvas */
+:root{
+  --font:Geist,"SF Pro Text",-apple-system,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,monospace;
+  --canvas:#f5f2ed;--chrome:#ece8e1;--surface:#ffffff;
+  --fg:#1f1c17;--muted:#57514a;--dim:#6b645b;
+  --border:#3a2a101c;--input:#3a2a1030;--hover:#3a2a100f;--selected:#0b71691f;
+  --accent:#0b7169;--working:#975700;--blocked:#b9321c;--done:#2a5fcf;--idle:#a19a8f;
+  --t11:11px;--t12:12px;--t13:13px;--t15:15px;
+  --r4:4px;--r6:6px;--r8:8px;--r12:12px;--rfull:9999px;
+  --h28:28px;--h32:32px;--h34:34px;--h40:40px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);font-size:var(--t12);line-height:1.4;color:var(--fg);background:var(--canvas);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+ol,ul{list-style:none}
+[hidden]:not([hidden="until-found" i]){display:none !important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:var(--r4)}
+.ic{flex:none;display:block}
+.tab{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono)}
+
+/* Board: 4 x 360 + 3 x 16 = 1488, fits in 1900 */
+.top{width:1900px;margin:0 auto;padding:24px 24px 16px;display:flex;flex-direction:column;gap:4px}
+.top h1{font-size:var(--t15);font-weight:600;letter-spacing:-.01em}
+.top p{font-size:var(--t12);color:var(--muted);max-width:110ch}
+.board{width:1900px;margin:0 auto;padding:0 24px 40px;display:flex;gap:16px;align-items:flex-start}
+.col{width:360px;flex:none;display:flex;flex-direction:column;gap:8px}
+.caphd{display:flex;flex-direction:column;min-height:64px}
+.cap{min-height:var(--h28);display:flex;align-items:center;gap:8px;font-size:var(--t12);color:var(--fg)}
+.cap b{width:20px;height:20px;flex:none;border-radius:var(--rfull);background:var(--fg);color:var(--surface);display:flex;align-items:center;justify-content:center;font-size:var(--t11);font-weight:600}
+.note{font-size:var(--t11);color:var(--muted);padding-left:28px}
+
+/* Panel */
+.panel{width:360px;height:900px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r12);display:flex;flex-direction:column;overflow:hidden;flex:none}
+.pscroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column}
+.ph{padding:16px 16px 12px;display:flex;flex-direction:column;gap:4px;flex:none}
+.ph h2{font-size:var(--t13);font-weight:600;line-height:1.3}
+.ph .meta{font-size:var(--t11);color:var(--muted)}
+.sec{padding:12px 16px;display:flex;flex-direction:column;gap:4px;flex:none}
+.sec.major{padding-top:16px}
+.sec+.sec{border-top:1px solid var(--border)}
+.sh{height:var(--h28);display:flex;align-items:center;gap:8px}
+.sh>span{flex:1;font-size:var(--t12);font-weight:600;color:var(--fg);letter-spacing:.02em}
+.sh small{font-size:var(--t11);color:var(--muted)}
+
+/* Orientation: wraps fully, never clipped */
+.ori{display:flex;flex-direction:column}
+.orow{min-height:var(--h28);display:flex;align-items:flex-start;gap:8px;padding:6px 4px}
+.orow .ic{color:var(--muted);margin-top:1px}
+.orow .lab{width:64px;flex:none;font-size:var(--t12);line-height:16px;color:var(--muted)}
+.orow .val{flex:1;min-width:0;font-size:var(--t12);line-height:16px}
+
+/* Documenten rows: two lines, ~36px */
+.docs{display:flex;flex-direction:column}
+.dr{position:relative;display:flex;align-items:flex-start;gap:8px;padding:2px 4px;border-radius:var(--r6)}
+.dr:hover,.dr:focus-within,.dr.hov{background:var(--hover)}
+.kic{position:relative;width:16px;height:16px;flex:none;margin-top:1px;color:var(--dim)}
+.dr.ed .kic{color:var(--fg)}
+.pen{position:absolute;right:-4px;bottom:-3px;width:11px;height:11px;border-radius:var(--rfull);background:var(--accent);border:1.5px solid var(--surface);display:flex;align-items:center;justify-content:center;color:var(--surface)}
+.body{flex:1;min-width:0;display:flex;flex-direction:column}
+.l1{height:18px;display:flex;align-items:center;gap:8px}
+.nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--t13);font-weight:400;color:var(--muted)}
+.nm.mono{font-size:var(--t12)}
+.nm::after{content:"";position:absolute;inset:0;border-radius:var(--r6)}
+.dr.ed .nm{color:var(--fg);font-weight:500}
+.sc{flex:none;min-width:20px;text-align:right;font:var(--t11) var(--mono);color:var(--dim)}
+.dest{display:none;flex:none;color:var(--fg)}
+.dr:hover .sc,.dr:focus-within .sc,.dr.hov .sc{display:none}
+.dr:hover .dest,.dr:focus-within .dest,.dr.hov .dest{display:block}
+.l2{height:16px;display:flex;align-items:center;gap:8px;font-size:var(--t11);color:var(--dim)}
+.sub{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub.mono{font-family:var(--mono);direction:rtl;text-align:left}
+.l2 time{flex:none}
+.ask{position:relative;z-index:1;font-size:var(--t11);color:var(--fg);text-decoration:underline;text-decoration-color:var(--input);text-underline-offset:2px}
+.ask:hover{text-decoration-color:var(--fg)}
+.dr.gone .kic,.dr.gone .nm,.dr.gone.ed .nm,.dr.gone.ed .kic{color:var(--dim)}
+.dr.gone .pen{background:var(--dim)}
+.tier{height:28px;display:flex;align-items:center;gap:8px;padding:0 4px;margin-top:4px;border-top:1px solid var(--border);font-size:var(--t11);color:var(--muted)}
+.tip{position:absolute;left:28px;top:calc(100% + 4px);z-index:3;pointer-events:none;white-space:nowrap;padding:6px 8px;border-radius:var(--r6);background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 12px var(--input);font-size:var(--t11);color:var(--fg)}
+.morebtn{height:var(--h28);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:var(--r6);font-size:var(--t12);font-weight:500;color:var(--fg);align-self:flex-start}
+.morebtn:hover{background:var(--hover)}
+.morebtn .ic{color:var(--muted)}
+
+/* Episodes */
+.eps{display:flex;flex-direction:column;gap:2px}
+.ep{width:100%;height:var(--h40);display:flex;align-items:center;gap:8px;padding:0 4px;border-radius:var(--r6)}
+.ep:hover,.ep[aria-expanded=true]{background:var(--hover)}
+.ep .ic{color:var(--muted)}
+.ep .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.ep .t{display:block;font-size:var(--t12);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep .m{display:block;font-size:var(--t11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.epb{margin:4px 0 8px 10px;padding-left:12px;border-left:1px solid var(--border);display:flex;flex-direction:column}
+.epdocs{display:flex;flex-wrap:wrap;gap:2px 12px;padding:4px 4px 6px}
+.il{display:inline-flex;align-items:center;gap:4px;font-size:var(--t12);color:var(--muted);border-radius:var(--r4)}
+.il:hover{color:var(--fg);text-decoration:underline;text-underline-offset:2px}
+.ptog{height:var(--h28);display:flex;align-items:center;gap:6px;padding:0 4px;border-radius:var(--r6);font-size:var(--t11);color:var(--muted);align-self:flex-start}
+.ptog:hover{background:var(--hover);color:var(--fg)}
+.prompts{display:flex;flex-direction:column;padding-left:4px}
+.prompts li{min-height:var(--h28);display:flex;gap:8px;align-items:baseline;padding:6px 0;font-size:var(--t12)}
+.prompts time{flex:none;width:36px;font-size:var(--t11);color:var(--muted)}
+.pause{height:var(--h28);display:flex;align-items:center;gap:8px;padding:0 4px;font-size:var(--t11);color:var(--muted)}
+.pause .ln{flex:1;height:1px;background:var(--border)}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Sessie-panel v6: links</h1>
+  <p>v6: fixes uit de critique. Teller toont "3 bewerkt · 5", bewerkt links gemarkeerd met potlood en vet, gelinkt als aparte laag, map of bron op een tweede regel, sneltoets ⌘1–⌘5 per rij met bestemming bij hover, geen dubbele rijen in episodes, foutstaten zonder rood, sterkere sectiekoppen, Doel nooit afgekapt. Dim #6b645b haalt 5,8:1 op het witte panel en 5,2:1 op canvas, dus ongewijzigd.</p>
+</header>
+
+<main class="board">
+  <section class="col"><div class="caphd"><div class="cap"><b>1</b>Vault-sessie met Google Docs en Forms</div><p class="note">⌘1–⌘5: open document · Google: browser · .md: editor naast de agent · ⌘-klik: toon in Finder</p></div><div class="panel" data-panel="p1"></div></section>
+  <section class="col"><div class="caphd"><div class="cap"><b>2</b>Codesessie, 7 documenten ingekort tot 5</div><p class="note">⌘1–⌘4: open document · +2 meer: toont alles · PR en Jira: browser · ⌘-klik: toon in Finder</p></div><div class="panel" data-panel="p2"></div></section>
+  <section class="col"><div class="caphd"><div class="cap"><b>3</b>Alleen gelinkte documenten, nog niets bewerkt</div><p class="note">⌘1–⌘5: open document · Vraag toegang: opent het verzoek in de browser</p></div><div class="panel" data-panel="p3"></div></section>
+  <section class="col"><div class="caphd"><div class="cap"><b>4</b>Sessie zonder links</div><p class="note">Sectie Links wordt niet getoond, ook geen lege staat · Klik episode: klapt open</p></div><div class="panel" data-panel="p4"></div></section>
+</main>
+
+<script>
+/* Lucide line icons */
+const I = {
+  target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  flag:'<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+  next:'<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  right:'<path d="m9 6 6 6-6 6"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',
+  minus:'<path d="M5 12h14"/>',
+  gdoc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 9h1M9 13h6M9 17h6"/>',
+  gform:'<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+  gsheet:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 9v12"/>',
+  md:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  code:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 13-2 2 2 2M14 17l2-2-2-2"/>',
+  pr:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3"/><path d="m14 4-2 2 2 2"/>',
+  jira:'<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 11v2M13 17v2"/>',
+  ext:'<path d="M15 3h6v6M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  panelRight:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/>',
+  appWindow:'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/>',
+  pencil:'<path d="M21.17 6.81a1 1 0 0 0-3.98-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.63l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+};
+const ic = (n, s = 14, w = 1.5) => `<svg class="ic od-icon" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const WEB = { gdoc:1, gform:1, gsheet:1, pr:1, jira:1 };
+const KIND = { gdoc:'Google Doc', gform:'Google Form', gsheet:'Google Sheet', md:'bestand', code:'bestand', pr:'pull request', jira:'Jira-ticket' };
+const SRC = { gdoc:'Google Docs', gform:'Google Forms', gsheet:'Google Sheets', pr:'GitHub · customer-portal', jira:'Jira' };
+const TEXT = /\.(md|txt|ts|js|json|ya?ml|css|html)$/i;
+const isLocal = d => !WEB[d.k];
+
+/* Middle truncation for file names, keeps the extension */
+function mid(name, max = 34) {
+  if (name.length <= max) return name;
+  const dot = name.lastIndexOf('.'), ext = dot > 0 ? name.slice(dot) : '';
+  const keep = max - ext.length - 1, head = Math.ceil(keep * 0.55), tail = keep - head;
+  return `${name.slice(0, head)}…${name.slice(dot - tail, dot)}${ext}`;
+}
+function dest(d) {
+  if (!isLocal(d)) return ['ext', 'browser'];
+  return TEXT.test(d.name) ? ['panelRight', 'editor naast de agent'] : ['appWindow', 'standaardapp'];
+}
+
+/* One document row */
+function docRow(d, key) {
+  const local = isLocal(d), [di, where] = dest(d);
+  const sub = local ? d.folder.replace(/\/$/, '') : (d.src || SRC[d.k]);
+  const state = d.edited ? 'Bewerkt' : 'Gelinkt';
+  let label = `${state}, ${KIND[d.k]}, ${d.name}, ${d.at}, opent in ${where}`;
+  if (d.gone) label = `${state}, ${KIND[d.k]}, ${d.name}, verwijderd na ${d.gone}, kan niet openen`;
+  if (d.noAccess) label = `${state}, ${KIND[d.k]}, ${d.name}, geen toegang, ${d.at}`;
+  const nm = d.gone
+    ? `<span class="nm${local ? ' mono' : ''}" title="${esc(d.name)}">${esc(local ? mid(d.name) : d.name)}</span>`
+    : `<button type="button" class="nm${local ? ' mono' : ''}" aria-label="${esc(label)}" title="${esc(d.name)}">${esc(local ? mid(d.name) : d.name)}</button>`;
+  const right = d.gone ? '' : `<span class="sc" aria-hidden="true">${key ? '⌘' + key : ''}</span><span class="dest">${ic(di)}</span>`;
+  const line2 = d.noAccess
+    ? `<span class="sub">geen toegang · <button type="button" class="ask">vraag toegang</button></span><time class="tab">${d.at}</time>`
+    : `<span class="sub${local ? ' mono' : ''}"><bdi dir="ltr">${esc(sub)}</bdi></span><time class="tab">${d.gone ? 'verwijderd na ' + d.gone : d.at}</time>`;
+  const tip = d.hov ? `<span class="tip" role="tooltip">Opent in editor naast de agent · ⌘-klik: toon in Finder</span>` : '';
+  return `<li class="dr${d.edited ? ' ed' : ''}${d.gone ? ' gone' : ''}${d.hov ? ' hov' : ''}"${d.gone ? ` aria-label="${esc(label)}"` : ''}>
+    <span class="kic">${ic(d.k, 16)}${d.edited ? `<span class="pen" aria-hidden="true">${ic('pencil', 7, 2.5)}</span>` : ''}</span>
+    <span class="body"><span class="l1">${nm}${right}</span><span class="l2">${line2}</span></span>${tip}</li>`;
+}
+const mins = d => { const t = d.at.match(/(\d+):(\d+)/); return t ? +t[1] * 60 + +t[2] : 0; };
+function sortDocs(list) {
+  const by = (a, b) => (!!a.gone - !!b.gone) || mins(b) - mins(a);
+  return [...list.filter(d => d.edited).sort(by), ...list.filter(d => !d.edited).sort(by)];
+}
+function docsSection(list, uid) {
+  if (!list.length) return '';
+  const all = sortDocs(list), edited = all.filter(d => d.edited).length;
+  const firstLinked = all.findIndex(d => !d.edited);
+  let key = 0;
+  const rows = all.map((d, i) => {
+    const k = i < 5 && !d.gone ? ++key : 0;
+    const tier = edited && i === firstLinked ? `<li class="tier" role="presentation">gelinkt</li>` : '';
+    return tier + docRow(d, k);
+  });
+  const top = rows.slice(0, 5), rest = rows.slice(5);
+  const more = rest.length ? `<button class="morebtn" type="button" aria-expanded="false" aria-controls="${uid}-more" data-more="${rest.length}">${ic('down')}<span>+${rest.length} meer</span></button>
+    <ul class="docs" id="${uid}-more" hidden>${rest.join('')}</ul>` : '';
+  return `<div class="sec major"><div class="sh"><span>Links</span><small class="tab">${edited ? `${edited} bewerkt · ` : ''}${all.length}</small></div>
+    <ul class="docs">${top.join('')}</ul>${more}</div>`;
+}
+
+/* Episodes: counts in the meta, documents as one inline line, no duplicate rows */
+function counts(docs) {
+  const e = docs.filter(d => d.edited).length, l = docs.length - e, p = [];
+  if (e) p.push(`${e} ${e === 1 ? 'doc' : 'docs'} bewerkt`);
+  if (l) p.push(`${l} ${l === 1 ? 'link' : 'links'}`);
+  return p.length ? p.join(' · ') : 'geen links';
+}
+const docLine = docs => docs.length ? `<p class="epdocs">${sortDocs(docs).map(d =>
+  `<button type="button" class="il" aria-label="${d.edited ? 'Bewerkt' : 'Gelinkt'}: ${esc(d.name)}">${ic(d.edited ? 'pencil' : 'link', 12)}${esc(d.name)}</button>`).join('')}</p>` : '';
+function episodes(list, open, uid, total) {
+  const rows = list.map(e => {
+    if (e.pause) return `<div class="pause"><span>Pauze ${e.pause}</span><span class="ln"></span></div>`;
+    const id = `${uid}-${e.id}`, isOpen = e.id === open;
+    return `<div><button class="ep" type="button" aria-expanded="${isOpen}" aria-controls="${id}">${ic(isOpen ? 'down' : 'right')}
+      <span class="tx"><span class="t">${esc(e.title)}</span><span class="m tab">${e.from}–${e.to} · ${counts(e.docs)}</span></span></button>
+      <div class="epb" id="${id}"${isOpen ? '' : ' hidden'}>${docLine(e.docs)}
+        <button class="ptog" type="button" aria-expanded="false" aria-controls="${id}-p">${ic('right', 12)}<span>${e.prompts.length} prompts tonen</span></button>
+        <ol class="prompts" id="${id}-p" hidden>${e.prompts.map(([t, s]) => `<li><time class="tab">${t}</time><span>${esc(s)}</span></li>`).join('')}</ol>
+      </div></div>`;
+  }).join('');
+  return `<div class="sec major"><div class="sh"><span>Eerder</span><small class="tab">${total} prompts</small></div><div class="eps">${rows}</div></div>`;
+}
+const head = (t, meta) => `<div class="ph"><h2>${esc(t)}</h2><span class="meta tab">${esc(meta)}</span></div>`;
+const orient = (doel, stand, volgende) => `<div class="sec"><div class="ori">${[['target','Doel',doel],['flag','Stand',stand],['next','Volgende',volgende]].map(([i, l, v]) =>
+  `<div class="orow">${ic(i)}<span class="lab">${l}</span><span class="val">${esc(v)}</span></div>`).join('')}</div></div>`;
+const panel = s => `<div class="pscroll">${head(s.title, s.meta)}${orient(...s.ori)}${docsSection(s.docs, s.id)}${episodes(s.eps, s.open, s.id, s.prompts)}</div>`;
+
+/* 1. Ontwikkelformulier (Vault) */
+const D1 = {
+  vragen:{k:'gdoc', name:'Vragen ontwikkelgesprek, feedback', at:'vr 13:43', edited:true},
+  form27:{k:'gform', name:'Ontwikkelgesprek 2027', at:'vr 11:33', edited:true},
+  concept:{k:'md', name:'ontwikkelformulier-concept.md', folder:'~/stack/Vault/werk/', at:'vr 11:20', edited:true, hov:true},
+  form26:{k:'gform', name:'Ontwikkelgesprek 2026 (origineel)', at:'vr 11:02'},
+  milan:{k:'gdoc', name:'Feedback Milan', at:'vr 14:55'},
+};
+const S1 = { id:'p1', title:'Ontwikkelformulier evalueren en vernieuwen', meta:'Vault · gestart vr 10:51 · 36 prompts', prompts:36,
+  ori:['Het ontwikkelgesprekformulier evalueren en vernieuwen voor gebruik begin volgend jaar.','Feedback van Milan is verwerkt; vier tekstsuggesties staan nog open.','Google Form bijwerken en de vier tekstsuggesties afhandelen.'],
+  docs:Object.values(D1), open:'e3',
+  eps:[
+    {id:'e3', title:'Feedback Milan verwerkt in de vragen', from:'vr 13:43', to:'14:55', docs:[D1.vragen, D1.milan],
+      prompts:[['13:43','Zet de herschreven vragen in het feedbackdocument'],['14:20','Milan heeft gereageerd, lees zijn feedback'],['14:55','Verwerk zijn punten, laat de tekstsuggesties nog open']]},
+    {pause:'2u 10m'},
+    {id:'e2', title:'Concept en nieuw formulier gemaakt', from:'vr 11:06', to:'11:33', docs:[D1.form27, D1.concept],
+      prompts:[['11:06','Schrijf een concept voor het nieuwe formulier'],['11:20','Goed, zet het in een nieuwe Google Form'],['11:33','Noem hem Ontwikkelgesprek 2027']]},
+    {id:'e1', title:'Origineel formulier geanalyseerd', from:'vr 10:51', to:'11:05', docs:[D1.form26],
+      prompts:[['10:51','Evalueer het ontwikkelgesprekformulier van dit jaar'],['11:02','Hier is de link naar het origineel']]},
+  ]};
+
+/* 2. Codesessie customer-portal: 4 bestanden (1 verwijderd), 1 PR, 2 Jira */
+const D2 = {
+  comp:{k:'code', name:'profile-name.component.ts', folder:'src/app/settings/profile/', at:'di 11:48', edited:true},
+  spec:{k:'code', name:'profile-name.component.spec.ts', folder:'src/app/settings/profile/', at:'di 11:40', edited:true},
+  nl:{k:'code', name:'nl.json', folder:'src/assets/i18n/', at:'di 11:22', edited:true},
+  draft:{k:'code', name:'profile-name.draft.ts', folder:'src/app/settings/profile/', at:'di 10:05', edited:true, gone:'11:22'},
+  pr:{k:'pr', name:'#131 Naam bewerken in Mijn instellingen', at:'di 11:52'},
+  j1:{k:'jira', name:'ACME-2755 Naam bewerken', at:'di 10:01'},
+  j2:{k:'jira', name:'ACME-2334 Eigen naam aanpassen', at:'di 09:14'},
+};
+const S2 = { id:'p2', title:'ACME-2755 naam bewerken', meta:'customer-portal · gestart di 09:12 · 28 prompts', prompts:28,
+  ori:['Gebruikers passen zelf hun naam aan in Mijn instellingen.','PR #131 staat open, tests slagen.','Review van Lars afwachten en verwerken.'],
+  docs:Object.values(D2), open:null,
+  eps:[
+    {id:'e3', title:'PR #131 geopend', from:'di 11:40', to:'11:52', docs:[D2.spec, D2.pr], prompts:[['11:40','Schrijf de tests af'],['11:52','Open de PR']]},
+    {id:'e2', title:'Naamveld en vertalingen', from:'di 10:05', to:'11:48', docs:[D2.comp, D2.nl, D2.draft], prompts:[['10:05','Maak eerst een schets van het naamveld'],['11:22','Vertalingen in nl.json, en ruim de schets op']]},
+    {id:'e1', title:'Ticket en eerdere story gelezen', from:'di 09:12', to:'10:01', docs:[D2.j1, D2.j2], prompts:[['09:12','Pak ACME-2755 op'],['09:14','Kijk ook naar ACME-2334']]},
+  ]};
+
+/* 3. Alleen gelinkt, één zonder toegang */
+const D3 = {
+  guide:{k:'gdoc', name:'Incident guide Acme 2025', at:'ma 16:12'},
+  rooster:{k:'gsheet', name:'Wachtdienst rooster Q1', at:'ma 16:04'},
+  runbook:{k:'md', name:'runbook-api.md', folder:'~/dev/acme/docs/', at:'ma 15:58'},
+  matrix:{k:'gdoc', name:'Escalatiematrix Acme', at:'ma 15:44', noAccess:true},
+  jira:{k:'jira', name:'ACME-2790 Storing meldingen', at:'ma 15:41'},
+};
+const S3 = { id:'p3', title:'Incident guide Acme bijwerken', meta:'northwind · gestart ma 15:40 · 7 prompts', prompts:7,
+  ori:['De incident guide van Acme bijwerken met de lessen van ACME-2790.','Bestaande guide, rooster en runbook gelezen.','Voorstel voor nieuwe sectie escalatie schrijven.'],
+  docs:Object.values(D3), open:null,
+  eps:[
+    {id:'e2', title:'Guide en rooster doorgenomen', from:'ma 15:58', to:'16:12', docs:[D3.guide, D3.rooster, D3.runbook], prompts:[['15:58','Lees het runbook van de API'],['16:12','Vergelijk met de huidige guide']]},
+    {id:'e1', title:'Incident gelezen', from:'ma 15:40', to:'15:44', docs:[D3.jira, D3.matrix], prompts:[['15:40','We gaan de incident guide bijwerken'],['15:41','Begin bij ACME-2790'],['15:44','Open ook de escalatiematrix']]},
+  ]};
+
+/* 4. Geen documenten */
+const S4 = { id:'p4', title:'Ghostty thema aanpassen', meta:'dotfiles · gestart wo 09:30 · 6 prompts', prompts:6,
+  ori:['Een licht thema voor Ghostty dat past bij de daily layout.','Kleuren gekozen, lettergrootte nog open.','Lettergrootte testen op de laptop.'],
+  docs:[], open:null,
+  eps:[
+    {id:'e2', title:'Kleuren getest', from:'wo 09:38', to:'09:52', docs:[], prompts:[['09:38','Probeer de warme variant'],['09:52','Iets meer contrast op de cursor']]},
+    {id:'e1', title:'Thema-opties verkend', from:'wo 09:30', to:'09:36', docs:[], prompts:[['09:30','Welke lichte thema\'s zijn er?']]},
+  ]};
+
+const STATES = { p1:S1, p2:S2, p3:S3, p4:S4 };
+document.querySelectorAll('[data-panel]').forEach(el => { el.innerHTML = panel(STATES[el.dataset.panel]); });
+
+/* Disclosures: episodes, prompts, "+N meer" */
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('[aria-controls]');
+  if (!t) return;
+  const box = document.getElementById(t.getAttribute('aria-controls'));
+  if (!box) return;
+  const open = t.getAttribute('aria-expanded') === 'true';
+  t.setAttribute('aria-expanded', String(!open));
+  box.hidden = open;
+  const chev = t.querySelector('.ic');
+  if (t.dataset.more) {
+    t.querySelector('span').textContent = open ? `+${t.dataset.more} meer` : 'Minder tonen';
+    if (chev) chev.outerHTML = ic(open ? 'down' : 'minus');
+  } else if (chev) {
+    const small = t.classList.contains('ptog');
+    chev.outerHTML = ic(open ? 'right' : 'down', small ? 12 : 14);
+    if (small) t.querySelector('span').textContent = `${box.children.length} prompts ${open ? 'tonen' : 'verbergen'}`;
+  }
+});
+</script>
+</body>
+</html>
