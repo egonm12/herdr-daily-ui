@@ -15,6 +15,7 @@ import { GroupPicker, dissolve, groupState, isUserKey, moveTab, openGroupPicker,
 import { AgentPulse, pulseOpen, togglePulse } from "./pulse.js";
 import { panels, panelOpen, togglePanel, SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, rememberWidth, toggleSidebar, toggleSidebarHidden, TITLEBAR_GAP } from "./sidebar.js";
 import { flag } from "./flags.js";
+import { TabNames } from "./tab-names.js";
 
 // A tab's own name, else its title without the program prefix ("Pi-Bolt - ") or a leading index ("1 · ").
 const clean = (s) => [...new Set((s || "").replace(/^\s*\d+\s*[·.:]\s*/, "").split("›").map((x) => x.trim().replace(/^(Pi-Bolt|Pi Bolt|Bolt|Pi|Claude Code|Claude|Codex|Gemini|OpenCode)\s+[-–·:]\s+/i, "")).filter(Boolean))].join(" › ");
@@ -56,6 +57,9 @@ export default class DailySide extends View {
         this.themeSync = new ThemeSync();
         cx.timer.every(400, c => { if (!window()?.visible) return; this.syncProfile(); pruneGroups(); this.themeSync.sync(); this.trackMru(); this.trackSpaceMru(); this.trackAttention(c); });
         cx.spawn(async c => { for (;;) this.handleCommand(await nextCommand(), c); });
+        this.tabNames = new TabNames();
+        cx.timer.every(5000, c => this.tabNames.tick(c));
+        cx.timer.every(1000, c => this.tabNames.requests(c));
       }
       return;
     }
