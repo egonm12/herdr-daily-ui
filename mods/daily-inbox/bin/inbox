@@ -206,7 +206,8 @@ def prompt(role, path, instruction=None):
     autonomy = CFG.get("autonomy", "draft")
     return (p.replace("{{file}}", str(path)).replace("{{inbox}}", SELF)
              .replace("{{autonomy}}", autonomy).replace("{{instruction}}", instruction or "")
-             .replace("{{level}}", level).replace("{{vault}}", str(VAULT)))
+             .replace("{{level}}", level).replace("{{vault}}", str(VAULT))
+             .replace("{{work_email}}", CFG.get("work_email") or "(not set: ask the person)"))
 
 
 def run_model(role, path, model, instruction=None, may_send=False):

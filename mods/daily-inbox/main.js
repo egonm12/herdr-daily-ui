@@ -3,7 +3,7 @@ import { h_flex, v_flex, ScrollHandle, Textarea, TextareaState } from "gpui-base
 import { appHome, home, closeOverlay, exec, focused, notify, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, theme, watchFolder, window } from "herdr";
 import { elapsed, spinner, statusChip, tint } from "./status.js";
 
-const DEFAULTS = { vault: "/Users/example/stack/Vault", inbox: "00-Inbox" };
+const DEFAULTS = { get vault() { return `${home()}/stack/Vault`; }, inbox: "00-Inbox" };
 const icon = name => `mods/daily-inbox/${name}.svg`;
 const time = iso => { const d = new Date(iso); return Number.isNaN(+d) ? "" : d.toTimeString().slice(0, 5); };
 const titleCase = value => value ? value[0].toUpperCase() + value.slice(1) : "";
